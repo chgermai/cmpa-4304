@@ -84,6 +84,16 @@ The owner asked Claude to commit the plan and implement it. All work is on branc
 | 3   | Owner  | Provided the live `00-ip-redirect.conf`. |
 | 4   | Claude | Replaced the repo copy with the live content verbatim (reference only, not installed). |
 
+## 2026-12-05: Python 3.12 fix
+
+| #   | Who    | Activity |
+| --- | ------ | -------- |
+| 1   | Owner  | Found that `backend/repository.py` fails on the VM's Python 3.12 with "TypeError: 'function' object is not subscriptable". The `list` method in `ProcedureRepository` and `InMemoryProcedureRepository` shadows the builtin in the later annotation `list[CategoryCount]`. Specified the fix (`from __future__ import annotations`) and the commit message. |
+| 2   | Claude | Reproduced the error on Python 3.14 by reading the annotations (3.14 evaluates them only when read, which is why the local tests passed). Applied the fix, checked that no other class in `backend/` defines a method named after a builtin, and added a regression test that resolves the annotations. 66 tests pass. Python 3.12 was not available locally. Committed as `c970561` and pushed to `main`. |
+| 3   | Owner  | Verified the fix works on the VM. |
+
+**Lesson:** test on the same Python version as production. The local tests ran on 3.14, whose deferred annotations hid an import-time failure that 3.12 hits.
+
 **Next**
 
 - Owner reviews the branch and does a visual check in a real browser.
