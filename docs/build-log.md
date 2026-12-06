@@ -80,6 +80,7 @@
   - `certbot renew --dry-run` passes (risk R1).
   - The service user's read check passes (risk R2).
 - Rewrote the README's Deployment section around routine deploys (`7d6debc`). It covers checking locally, pushing, and running `deploy.sh` over ssh. It explains what the script does, says that every deploy restarts the API, and has a table of what each failure means. It also says when nginx or systemd files must be installed by hand.
+- Updated section 3 of `deploy/README.md` to match the README's Routine deploy section, with the same steps, failure table and manual check (`231296d`).
 
 **What worked**
 - Comparing every deploy file with the live config before installing. It caught that Certbot uses the nginx authenticator, and an IPv6 listen the redirect draft would have dropped.

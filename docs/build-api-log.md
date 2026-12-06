@@ -102,6 +102,8 @@ The owner asked Claude to commit the plan and implement it. All work is on branc
 | 2   | Claude | Added the deployment entries to `docs/build-log.md` and this log. Marked risks R1 and R2 as resolved and the plan as deployed. |
 | 3   | Owner  | Asked for the README to be updated for routine deploys. |
 | 4   | Claude | Rewrote the README's Deployment section around the routine deploy: steps, what `deploy.sh` does, restart on every deploy, failure table, manual check, and hand-installed config changes (`7d6debc`). |
+| 5   | Owner  | Asked for section 3 of `deploy/README.md` to match. |
+| 6   | Claude | Rewrote that section with the same steps, restart note, failure table and manual check, linked to its own Troubleshooting section, and spelled out the commands for installing changed nginx or systemd files (`231296d`). |
 
 **Next**
 
