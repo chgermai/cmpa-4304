@@ -108,22 +108,48 @@ Open the site in a browser, search for `bgp`, open a procedure, and use Back.
 
 ## 3. Routine deploy
 
-After pushing to GitHub:
+Use this for every deploy after first-time setup. The README's [Routine deploy](../README.md#routine-deploy) section has the same steps.
 
-```bash
-ssh -i ~/.ssh/oci_runbook opc@132.226.117.233 /usr/share/nginx/html/deploy/deploy.sh
-```
+1. **Check locally first.**
+   ```bash
+   python -m backend.validate   # if you changed data/procedures.json
+   pytest
+   ```
+2. **Commit and push to `main`.**
+3. **Run the deploy script on the server.**
+   ```bash
+   ssh -i ~/.ssh/oci_runbook opc@132.226.117.233 /usr/share/nginx/html/deploy/deploy.sh
+   ```
+   It ends with `Deploy OK`, or exits with an error.
 
-`deploy.sh` does the following:
-1. Pulls (fast-forward only).
-2. Reinstalls requirements if `backend/requirements.txt` changed.
-3. Validates the procedure data.
+The script does the following:
+1. Pulls `main` (fast-forward only).
+2. Reinstalls Python requirements if `backend/requirements.txt` changed.
+3. Validates `data/procedures.json`.
 4. **Restarts the API service.**
 5. Checks `/api/v1/health`.
 
-> **Every deploy restarts the API service**, even when only procedures changed. The API reads `data/procedures.json` once at startup, so restarting is how data edits go live. If the data is invalid, the script stops **before** restarting, and the running API keeps serving the last good data.
+> **Every deploy restarts the API service**, even when only procedures changed. The API reads `data/procedures.json` once at startup, so a restart is how data edits go live. The restart takes a second or two, and `/api/...` requests can fail during it. The static pages stay up.
 
-Changes to `deploy/nginx/` or `deploy/systemd/` are not applied automatically. The script prints a reminder, and you apply them as in step 2.4 (copy from the checkout, `nginx -t`, then reload nginx or run `daemon-reload` and restart the service).
+**If the deploy fails**
+
+| Script output | What happened | What to do |
+|---|---|---|
+| `Data is invalid: NOT restarting runbook-api` | Validation failed. The API was **not** restarted and still serves the last good data. The new static files are already live. | Fix the records listed, push, and deploy again. |
+| `Health check failed` and log lines | The API didn't come back after the restart. | Read the log lines the script printed. See [section 5](#5-troubleshooting). |
+| `Not possible to fast-forward` | The server's checkout has local changes or has diverged from `main`. | Look at it with `git status` on the server. Don't force it. |
+
+**Checking a deploy by hand**
+```bash
+curl -s https://chgermai.duckdns.org/api/v1/health    # {"status":"ok","procedures":<count>,...}
+```
+Then open the site and search for a keyword from your change.
+
+**When `deploy/nginx/` or `deploy/systemd/` changed**
+
+The script doesn't install these files. It prints a `NOTE` when they change. Install them by hand as in step 2.4:
+- **nginx:** back up the live file, copy the new one from the checkout, run `sudo nginx -t`, then `sudo systemctl reload nginx`.
+- **systemd:** copy the unit, run `sudo systemctl daemon-reload`, then `sudo systemctl restart runbook-api`.
 
 ## 4. Rollback
 
