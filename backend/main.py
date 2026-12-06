@@ -50,14 +50,23 @@ TAGS = [
 
 
 def create_app(settings: Settings | None = None, repository: ProcedureRepository | None = None) -> FastAPI:
-    """Build the app. With no `repository`, the JSON repository is loaded at startup
-    from settings.data_path; invalid data stops startup with every problem logged."""
+    """Build the app. With no `repository`, the one named by RUNBOOK_REPOSITORY is
+    created at startup: json (default) loads and validates settings.data_path, and
+    invalid data stops startup with every problem logged; oracle creates its
+    connection pool on first use, so the API starts even if the database is down."""
     settings = settings or load_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if repository is not None:
             app.state.repository = repository
+        elif settings.repository == "oracle":
+            # Imported only when selected, so json mode never loads the driver.
+            from backend.db.oracle_repository import OracleProcedureRepository
+
+            app.state.repository = OracleProcedureRepository(settings.database)
+            status = app.state.repository.health()
+            log.info("Using oracle repository: database %s", status.database)
         else:
             try:
                 app.state.repository = JsonProcedureRepository(settings.data_path)
