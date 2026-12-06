@@ -108,6 +108,83 @@ class Procedure(BaseModel):
     )
 
 
+SUMMARY_FIELDS = ("id", "title", "category", "severity", "symptom")
+
+
+class ProcedureSummary(BaseModel):
+    """The fields needed to list and choose a procedure. Fetch the full
+    procedure (checks, resolution, escalation) with GET /api/v1/procedures/{id}."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{k: PROCEDURE_EXAMPLE[k] for k in SUMMARY_FIELDS}]}
+    )
+
+    id: str = Field(description="Procedure id; pass it to GET /api/v1/procedures/{id}.")
+    title: str = Field(description="Short name describing the symptom.")
+    category: str = Field(description="Grouping used for filtering.")
+    severity: str = Field(description=f"Impact level. {TBD_NOTE}")
+    symptom: str = Field(description="What the operator sees when this issue occurs.")
+
+    @classmethod
+    def from_procedure(cls, procedure: "Procedure") -> "ProcedureSummary":
+        return cls.model_validate(procedure.model_dump(include=set(SUMMARY_FIELDS)))
+
+
+class ProcedurePage(BaseModel):
+    """One page of procedure search results."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "items": [{k: PROCEDURE_EXAMPLE[k] for k in SUMMARY_FIELDS}],
+                    "total": 1,
+                    "limit": 20,
+                    "offset": 0,
+                }
+            ]
+        }
+    )
+
+    items: list[ProcedureSummary] = Field(
+        description="Matching procedures for this page. Best match first when `q` is given, otherwise id order."
+    )
+    total: int = Field(ge=0, description="Number of matching procedures across all pages.")
+    limit: int = Field(description="Page size used for this response.")
+    offset: int = Field(description="Number of matching procedures skipped before this page.")
+
+
+class Health(BaseModel):
+    """Service status."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"status": "ok", "procedures": 19, "version": "1.0.0"}]}
+    )
+
+    status: str = Field(description='Always "ok" when the API is serving requests.')
+    procedures: int = Field(description="Number of procedures loaded.")
+    version: str = Field(description="API version.")
+
+
+class ErrorBody(BaseModel):
+    code: str = Field(
+        description=(
+            "Stable machine-readable code: `procedure_not_found`, `not_found`, "
+            "`method_not_allowed`, `validation_error`, `http_error` or `internal_error`."
+        )
+    )
+    message: str = Field(description="Human-readable explanation.")
+    details: Any = Field(
+        default=None, description="Extra context, e.g. the invalid parameters for `validation_error`."
+    )
+
+
+class ErrorResponse(BaseModel):
+    """Every error response from the API has this shape."""
+
+    error: ErrorBody
+
+
 class CategoryCount(BaseModel):
     """A category and how many procedures it holds."""
 
