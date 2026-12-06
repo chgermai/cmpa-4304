@@ -39,3 +39,22 @@ FIXTURE = [
 @pytest.fixture
 def repo():
     return InMemoryProcedureRepository(FIXTURE)
+
+
+ORACLE_VARIABLES = ("RUNBOOK_DB_USER", "RUNBOOK_DB_PASSWORD", "RUNBOOK_DB_DSN")
+
+
+def oracle_enabled() -> bool:
+    import os
+
+    return all(os.environ.get(name, "").strip() for name in ORACLE_VARIABLES)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip tests marked `oracle` unless all three database variables are set."""
+    if oracle_enabled():
+        return
+    skip = pytest.mark.skip(reason="Oracle tests need RUNBOOK_DB_USER, RUNBOOK_DB_PASSWORD and RUNBOOK_DB_DSN")
+    for item in items:
+        if "oracle" in item.keywords:
+            item.add_marker(skip)
