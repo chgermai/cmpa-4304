@@ -6,6 +6,11 @@ data lives. Today the data comes from data/procedures.json
 methods, and nothing above this module changes.
 """
 
+# Deferred (string) annotations: the classes below define a method named
+# `list`, which would otherwise shadow the builtin in later annotations such
+# as `list[CategoryCount]` and fail at import on Python < 3.14.
+from __future__ import annotations
+
 import json
 from collections import Counter
 from pathlib import Path

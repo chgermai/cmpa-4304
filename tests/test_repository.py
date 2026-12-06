@@ -1,11 +1,16 @@
 """Repository behavior: ordering, filters, lookups, counts."""
 
+import typing
 from pathlib import Path
 
 import pytest
 
 from backend.models import ProcedureDataError
-from backend.repository import JsonProcedureRepository
+from backend.repository import (
+    InMemoryProcedureRepository,
+    JsonProcedureRepository,
+    ProcedureRepository,
+)
 
 
 def ids(procedures):
@@ -53,3 +58,11 @@ def test_json_repository_fails_loudly_on_bad_file(tmp_path):
     bad.write_text('[{"id": "rb-01"}]')
     with pytest.raises(ProcedureDataError):
         JsonProcedureRepository(bad)
+
+
+@pytest.mark.parametrize("cls", [ProcedureRepository, InMemoryProcedureRepository])
+def test_annotations_resolve_despite_list_method(cls):
+    # The `list` method must not shadow the builtin in annotations. Python
+    # 3.12 evaluates them at import; reading them forces the same on 3.14.
+    for name in ("list", "categories", "get", "count"):
+        typing.get_type_hints(getattr(cls, name))
