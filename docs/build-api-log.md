@@ -100,6 +100,8 @@ The owner asked Claude to commit the plan and implement it. All work is on branc
 | --- | ------ | -------- |
 | 1   | Owner  | Deployed to the VM following `deploy/README.md`, including the Python 3.12 fix. Reported that all checks passed: site and API up, private paths return 404, `certbot renew --dry-run` passes (R1), and the service user's read check passes (R2). |
 | 2   | Claude | Added the deployment entries to `docs/build-log.md` and this log. Marked risks R1 and R2 as resolved and the plan as deployed. |
+| 3   | Owner  | Asked for the README to be updated for routine deploys. |
+| 4   | Claude | Rewrote the README's Deployment section around the routine deploy: steps, what `deploy.sh` does, restart on every deploy, failure table, manual check, and hand-installed config changes (`7d6debc`). |
 
 **Next**
 
