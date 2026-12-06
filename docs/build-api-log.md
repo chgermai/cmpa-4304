@@ -116,10 +116,13 @@ Branch `feat/oracle-repository`. Not pushed or merged, at the owner's instructio
 | 3   | Claude | Implemented in 9 commits: oracledb requirement, `.env.example`, `.env` ignore; repository interface refactor with `health()`/`close()`, `DatabaseUnavailable` and 503 handling; env settings with secrets out of `repr`; `schema.sql`; `OracleProcedureRepository`; `schema`/`seed`/`check` commands; `oracle` marker and contract tests; systemd `EnvironmentFile`, `deploy/db.sh` and deploy README section 6; README and logs. |
 | 4   | Claude | Tests: 116 passed, 17 `oracle` tests skipped (no credentials set). Checked that oracledb 26.2.0 and its dependencies install on Python 3.12 for Linux aarch64 and x86_64, and checked the pool parameters against the library without connecting. Python 3.12 wasn't available locally, so the suite ran on 3.14 only. |
 
+| 5   | Owner  | Added the Mac's IP to the database ACL and put the credentials in `~/.config/runbook/oracle.env` (mode 600). Asked Claude to run all steps. |
+| 6   | Claude | Confirmed the variables weren't in its shell (checked presence only), then loaded the owner's file line by line in each command without printing it. Ran `check` (missing table, as expected), `schema --yes` twice (idempotent), `seed --yes` twice (19 inserted, then 19 unchanged), and `check` (19 rows). `pytest -m oracle`: 17 passed; full suite: 133 passed. Ran the API in Oracle mode: same results as JSON mode, no secrets in the log. |
+| 7   | Owner  | Asked Claude to push the branch. Claude confirmed no `.env` file is tracked, then pushed `feat/oracle-repository`. It was not merged. |
+
 **Additions beyond the request:** `python -m backend.db.schema --yes` (applies `schema.sql`, since the VM has no Oracle client) and `deploy/db.sh` (runs the database commands on the VM with the root-only env file, as the `runbook` user).
 
 **Next**
 
-- Owner tells Claude when the `RUNBOOK_DB_*` variables are set, so the `oracle` tests can run.
-- On the VM: deploy, install the env file and updated unit, then schema, seed and check (deploy README section 6). The owner decides when to switch to `RUNBOOK_REPOSITORY=oracle`.
+- On the VM: deploy, install the env file and updated unit, then run check (deploy README section 6). The database is already seeded. The owner decides when to switch to `RUNBOOK_REPOSITORY=oracle`.
 - Merge to `main` when the owner approves.

@@ -119,9 +119,19 @@
 
 **What didn't / notes**
 - The DSN's parentheses break `. ./.env` in bash, which reads them as an array. `db.sh` and the `.env.example` tip load the file line by line instead.
-- Not yet run against a real database, by design: no connection until the owner confirms the environment variables are set.
+- The first round of work didn't connect to a database, by design: there was no connection until the owner confirmed the credentials were in place.
+- uvicorn doesn't show the app's own log messages (for example "Using oracle repository"), because it only sets up logging for its own messages. Health reports the same information.
 - Python 3.12 isn't installed on the development Mac (only 3.14), so the suite ran on 3.14 only. New modules use `from __future__ import annotations`, as the 3.12 fix requires.
 
+**Tested against the real database (after the owner added the Mac's IP to the ACL)**
+- Credentials sat in `~/.config/runbook/oracle.env` (mode 600, outside OneDrive), loaded line by line in each command and never printed.
+- `check`: connected; failed only on the missing table (ORA-00942), as expected.
+- `schema --yes` twice: table created, then left as is.
+- `seed --yes` twice: 19 inserted, then 0 inserted, 0 updated, 19 unchanged.
+- `check`: `PROCEDURES has 19 rows`.
+- `pytest -m oracle`: 17 passed, including parity with the JSON repository. Full suite: 133 passed, none skipped.
+- The API in Oracle mode returned the same health, search results and 404s as JSON mode. A scan of the log found no password, DSN or host.
+
 **Next**
-- Owner sets the env vars, then Claude runs the `oracle` tests. On the server: schema, seed, check, then decide when to flip `RUNBOOK_REPOSITORY`.
+- On the server: deploy, install the env file and updated unit, then run `check`. The database is already seeded, so `seed --yes` will report 19 unchanged. The owner decides when to flip `RUNBOOK_REPOSITORY`.
 
