@@ -1,9 +1,17 @@
 // Network Operations Runbook
-// Loads data/procedures.json once, then handles search, category filters and
-// a separate procedure view entirely in the browser.
-// Must be served over HTTP (not opened as a file) so fetch() works.
+// All data comes from the runbook API (base URL in js/config.js): the
+// procedure list, search results, category chips and each procedure view.
+// Must be served over HTTP from the same origin as the API.
 
-/* ---------- Pure helpers (no DOM; also used by the Node check script) ---------- */
+const API_BASE_URL =
+  (typeof window !== "undefined" && window.RUNBOOK_CONFIG && window.RUNBOOK_CONFIG.API_BASE_URL) || "/api/v1";
+
+// The UI shows every match on one page. The API caps a page at 100, which
+// covers the current content; more than that would need paging in the UI.
+const PAGE_LIMIT = 100;
+const SEARCH_DELAY_MS = 200;
+
+/* ---------- Pure helpers (no DOM) ---------- */
 
 // A field counts as "not defined yet" if it is missing, blank, "TBD",
 // or a list whose entries are all blank/"TBD".
@@ -14,19 +22,48 @@ function isTBD(value) {
   return text === "" || text.toUpperCase() === "TBD";
 }
 
-// Lowercased text that search runs against. Built once per procedure at load
-// time so typing doesn't re-join strings on every keypress.
-function buildSearchText(p) {
-  return [p.title, p.symptom, p.category, ...(p.keywords || [])]
-    .join(" ")
-    .toLowerCase();
+/* ---------- API ---------- */
+
+// An API error carrying the HTTP status and the API's error code/message.
+class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
 }
 
-// Every whitespace-separated term must appear somewhere (AND), so adding a
-// word narrows results. An empty query matches everything.
-function matches(searchText, query) {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return terms.every((term) => searchText.includes(term));
+// GET a path under API_BASE_URL and return the parsed JSON. Errors use the
+// API's {"error": {"code", "message"}} body when there is one. Pass an
+// AbortSignal so a newer request can cancel this one.
+async function apiGet(path, params, signal) {
+  const query = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") query.set(key, value);
+  });
+  const qs = query.toString();
+  let res;
+  try {
+    res = await fetch(API_BASE_URL + path + (qs ? "?" + qs : ""), {
+      signal,
+      headers: { Accept: "application/json" },
+    });
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    throw new ApiError(0, "network_error", "Could not reach the runbook API. Check your connection and try again.");
+  }
+  let body = null;
+  try {
+    body = await res.json();
+  } catch (_) {
+    // Not JSON (e.g. a proxy error page); handled below.
+  }
+  if (!res.ok) {
+    const e = body && body.error;
+    throw new ApiError(res.status, e ? e.code : "http_error", e ? e.message : "The runbook API returned HTTP " + res.status + ".");
+  }
+  if (body === null) throw new ApiError(res.status, "bad_response", "The runbook API returned an unreadable response.");
+  return body;
 }
 
 /* ---------- DOM helpers ---------- */
@@ -61,10 +98,20 @@ function severityTag(p) {
     : el("span", "tag", "Severity: " + p.severity);
 }
 
+function backLink() {
+  const back = el("a", "back-link", "← Back to all procedures");
+  back.href = "#";
+  return back;
+}
+
 /* ---------- App (browser only) ---------- */
 
 function startApp() {
-  const state = { procedures: [], query: "", category: "All" };
+  // total: number of procedures overall (sum of category counts), for "X of Y".
+  const state = { categories: [], total: 0, query: "", category: "All", loaded: false };
+  let listRequest = null; // AbortController for the in-flight list/search request
+  let procRequest = null; // AbortController for the in-flight procedure request
+  let searchTimer = null;
 
   const browseView = document.getElementById("browse-view");
   const procView = document.getElementById("procedure-view");
@@ -74,6 +121,12 @@ function startApp() {
   const count = document.getElementById("result-count");
   const noResults = document.getElementById("no-results");
   const noResultsQuery = document.getElementById("no-results-query");
+
+  function showListError(message) {
+    count.textContent = "";
+    noResults.hidden = true;
+    list.replaceChildren(el("p", "status error", "Could not load procedures. " + message));
+  }
 
   /* Browse */
 
@@ -92,9 +145,8 @@ function startApp() {
   }
 
   function renderChips() {
-    const categories = [...new Set(state.procedures.map((p) => p.category))].sort();
     chipsBox.replaceChildren();
-    ["All", ...categories].forEach((cat) => {
+    ["All", ...state.categories.map((c) => c.name)].forEach((cat) => {
       const chip = el("button", "chip", cat);
       chip.type = "button";
       chip.dataset.category = cat;
@@ -104,43 +156,68 @@ function startApp() {
         chipsBox.querySelectorAll(".chip").forEach((c) =>
           c.setAttribute("aria-pressed", String(c.dataset.category === cat))
         );
-        renderList();
+        loadList();
       });
       chipsBox.appendChild(chip);
     });
   }
 
-  function renderList() {
-    const results = state.procedures.filter(
-      (p) =>
-        (state.category === "All" || p.category === state.category) &&
-        matches(p.searchText, state.query)
-    );
-
+  // `page` is a ProcedurePage from the API; `query`/`category` are the
+  // filters that produced it (not the live input, which may have moved on).
+  function renderList(page, query, category) {
+    const results = page.items;
     list.replaceChildren(...results.map(renderCard));
 
-    const total = state.procedures.length;
     count.textContent =
-      results.length === total
-        ? `Showing all ${total} procedures`
-        : `Showing ${results.length} of ${total} procedures`;
+      results.length === state.total
+        ? `Showing all ${state.total} procedures`
+        : `Showing ${results.length} of ${state.total} procedures`;
 
     noResults.hidden = results.length > 0;
     if (results.length === 0) {
       const parts = [];
-      if (state.query.trim()) parts.push(`"${state.query.trim()}"`);
-      if (state.category !== "All") parts.push(`in ${state.category}`);
+      if (query.trim()) parts.push(`"${query.trim()}"`);
+      if (category !== "All") parts.push(`in ${category}`);
       noResultsQuery.textContent = parts.join(" ") || "these filters";
     }
+  }
+
+  // Ask the API for the current search + category. A newer call cancels the
+  // older one, so a slow reply can never overwrite newer results.
+  async function loadList() {
+    clearTimeout(searchTimer);
+    if (listRequest) listRequest.abort();
+    const controller = new AbortController();
+    listRequest = controller;
+
+    const query = state.query;
+    const category = state.category;
+    if (state.loaded) count.textContent = "Searching…";
+
+    try {
+      const page = await apiGet(
+        "/procedures",
+        { q: query.trim(), category: category === "All" ? "" : category, limit: PAGE_LIMIT },
+        controller.signal
+      );
+      renderList(page, query, category);
+    } catch (err) {
+      if (err.name !== "AbortError") showListError(err.message);
+    } finally {
+      if (listRequest === controller) listRequest = null;
+    }
+  }
+
+  // Typing waits for a short pause before asking the API.
+  function scheduleSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadList, SEARCH_DELAY_MS);
   }
 
   /* Procedure view */
 
   function renderProcedure(p) {
     procView.replaceChildren();
-
-    const back = el("a", "back-link", "← Back to all procedures");
-    back.href = "#";
 
     const title = el("h1", null, p.title);
     title.tabIndex = -1;
@@ -169,18 +246,48 @@ function startApp() {
     const layout = el("div", "proc-layout");
     layout.append(main, panel);
 
-    procView.append(back, title, meta, layout);
+    procView.append(backLink(), title, meta, layout);
     return title;
   }
 
-  function renderNotFound(id) {
+  function renderMessage(heading, message, isError) {
     procView.replaceChildren();
-    const back = el("a", "back-link", "← Back to all procedures");
-    back.href = "#";
-    const title = el("h1", null, "Procedure not found");
+    const title = el("h1", null, heading);
     title.tabIndex = -1;
-    procView.append(back, title, el("p", null, `No procedure has the id "${id}".`));
+    procView.append(backLink(), title, el("p", isError ? "status error" : null, message));
     return title;
+  }
+
+  function showView(heading, pageTitle) {
+    browseView.hidden = true;
+    procView.hidden = false;
+    document.title = pageTitle + " · Network Operations Runbook";
+    window.scrollTo(0, 0);
+    heading.focus(); // keyboard / screen-reader users land on the new view
+  }
+
+  async function loadProcedure(id) {
+    if (procRequest) procRequest.abort();
+    const controller = new AbortController();
+    procRequest = controller;
+
+    procView.replaceChildren(el("p", "status", "Loading…"));
+    browseView.hidden = true;
+    procView.hidden = false;
+
+    try {
+      const p = await apiGet("/procedures/" + encodeURIComponent(id), null, controller.signal);
+      showView(renderProcedure(p), p.title);
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      if (err.status === 404) {
+        showView(renderMessage("Procedure not found", `No procedure has the id "${id}".`), "Not found");
+      } else {
+        showView(renderMessage("Could not load procedure", err.message, true), "Error");
+      }
+    } finally {
+      if (procRequest === controller) procRequest = null;
+    }
   }
 
   /* Routing: "#rb-01" shows that procedure, an empty hash shows Browse.
@@ -190,6 +297,7 @@ function startApp() {
   function route() {
     const id = decodeURIComponent(location.hash.slice(1));
     if (!id) {
+      if (procRequest) procRequest.abort();
       const wasOnProcedure = !procView.hidden;
       procView.hidden = true;
       browseView.hidden = false;
@@ -197,20 +305,14 @@ function startApp() {
       if (wasOnProcedure) document.getElementById("browse-heading").focus();
       return;
     }
-    const p = state.procedures.find((x) => x.id === id);
-    const heading = p ? renderProcedure(p) : renderNotFound(id);
-    browseView.hidden = true;
-    procView.hidden = false;
-    document.title = (p ? p.title : "Not found") + " · Network Operations Runbook";
-    window.scrollTo(0, 0);
-    heading.focus(); // keyboard / screen-reader users land on the new view
+    loadProcedure(id);
   }
 
   /* Events */
 
   searchInput.addEventListener("input", () => {
     state.query = searchInput.value;
-    renderList();
+    scheduleSearch();
   });
 
   document.addEventListener("keydown", (e) => {
@@ -225,38 +327,37 @@ function startApp() {
     } else if (e.key === "Escape" && e.target === searchInput) {
       searchInput.value = "";
       state.query = "";
-      renderList();
+      loadList();
     }
   });
 
   window.addEventListener("hashchange", route);
 
-  /* Load once */
+  /* Initial load: categories (chips + overall total) and the full list. */
 
-  fetch("data/procedures.json")
-    .then((res) => {
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      return res.json();
-    })
-    .then((procedures) => {
-      state.procedures = procedures.map((p) => ({ ...p, searchText: buildSearchText(p) }));
+  async function init() {
+    try {
+      const [categories, page] = await Promise.all([
+        apiGet("/categories"),
+        apiGet("/procedures", { limit: PAGE_LIMIT }),
+      ]);
+      state.categories = categories;
+      state.total = categories.reduce((sum, c) => sum + c.count, 0);
+      state.loaded = true;
       renderChips();
-      renderList();
-      route();
-    })
-    .catch((err) => {
-      list.replaceChildren(
-        el(
-          "p",
-          "status error",
-          "Could not load procedures (" + err.message + "). " +
-            "If you opened this file directly, serve it over HTTP instead."
-        )
-      );
-    });
+      // Typing may have started while loading; honor it.
+      if (state.query.trim()) loadList();
+      else renderList(page, "", "All");
+    } catch (err) {
+      showListError(err.message);
+    }
+  }
+
+  route(); // a direct link to #rb-NN loads that procedure in parallel
+  init();
 }
 
 if (typeof document !== "undefined") startApp();
 
-// Lets a Node script test the real search logic; ignored in the browser.
-if (typeof module !== "undefined") module.exports = { isTBD, buildSearchText, matches };
+// Lets a Node script test the pure helpers; ignored in the browser.
+if (typeof module !== "undefined") module.exports = { isTBD };
