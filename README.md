@@ -101,9 +101,55 @@ The codes are `procedure_not_found`, `not_found`, `method_not_allowed`, `validat
 
 ## Deployment
 
-Production is an Oracle Linux 9 VM. nginx serves `public/` and proxies `/api/` to uvicorn on `127.0.0.1:8000`, which runs under systemd. First-time setup, the switch-over, verification and rollback are in [deploy/README.md](deploy/README.md).
+Production is an Oracle Linux 9 VM at https://chgermai.duckdns.org.
+- **nginx** serves `public/` and proxies `/api/` to uvicorn on `127.0.0.1:8000`.
+- **uvicorn** runs as the `runbook-api` systemd service.
+- **The repo checkout** on the server is `/usr/share/nginx/html`.
 
-Routine deploy: push to GitHub, then run `deploy/deploy.sh` on the server. **Every deploy restarts the API service.** The script pulls, validates the data, restarts `runbook-api` and checks `/api/v1/health`. If the data is invalid, it stops before restarting, so the running API keeps serving the last good data.
+The server is already set up, so day to day you only need the routine deploy below. First-time setup, rollback and troubleshooting are in [deploy/README.md](deploy/README.md).
+
+### Routine deploy
+
+1. **Check locally first.**
+   ```bash
+   python -m backend.validate   # if you changed data/procedures.json
+   pytest
+   ```
+2. **Commit and push to `main`.**
+3. **Run the deploy script on the server.**
+   ```bash
+   ssh -i ~/.ssh/oci_runbook opc@132.226.117.233 /usr/share/nginx/html/deploy/deploy.sh
+   ```
+   It ends with `Deploy OK`, or exits with an error.
+
+The script does the following:
+1. Pulls `main` (fast-forward only).
+2. Reinstalls Python requirements if `backend/requirements.txt` changed.
+3. Validates `data/procedures.json`.
+4. **Restarts the API service.**
+5. Checks `/api/v1/health`.
+
+> **Every deploy restarts the API service**, even when only procedures changed. The API reads `data/procedures.json` once at startup, so a restart is how data edits go live. The restart takes a second or two, and `/api/...` requests can fail during it. The static pages stay up.
+
+**If the deploy fails**
+
+| Script output | What happened | What to do |
+|---|---|---|
+| `Data is invalid: NOT restarting runbook-api` | Validation failed. The API was **not** restarted and still serves the last good data. The new static files are already live. | Fix the records listed, push, and deploy again. |
+| `Health check failed` and log lines | The API didn't come back after the restart. | Read the log lines the script printed. See Troubleshooting in [deploy/README.md](deploy/README.md). |
+| `Not possible to fast-forward` | The server's checkout has local changes or has diverged from `main`. | Look at it with `git status` on the server. Don't force it. |
+
+**Checking a deploy by hand**
+```bash
+curl -s https://chgermai.duckdns.org/api/v1/health    # {"status":"ok","procedures":<count>,...}
+```
+Then open the site and search for a keyword from your change.
+
+**When `deploy/nginx/` or `deploy/systemd/` changed**
+
+The script doesn't install these files. It prints a `NOTE` when they change. Install them by hand as in step 2.4 of [deploy/README.md](deploy/README.md):
+- **nginx:** run `nginx -t`, then reload nginx.
+- **systemd:** run `systemctl daemon-reload`, then restart the service.
 
 ## Data format
 
@@ -164,7 +210,7 @@ Current categories: `Addressing & Switching`, `BGP & Routing`, `Change & Config 
 3. **Fill in every field.** If you don't know the escalation details yet, use `"TBD"` (or `["TBD"]` for `escalate_if`). The page will flag it as "Not defined yet" rather than guessing.
 4. **Keep content generic.** Content must be fictional or based on public information. Don't include employer names, site names, internal tool names, IP addresses or credentials.
 5. **Validate the file** (see below), then check it locally: run the app, search for one of your keywords, open the procedure, and confirm the "Escalate if" sidebar looks right.
-6. **Commit, push and deploy.** Run `deploy/deploy.sh` on the server. It **restarts the API**, which is how the new data goes live (the API reads the file once at startup).
+6. **Commit, push and deploy.** Follow [Routine deploy](#routine-deploy). The deploy **restarts the API**, which is how the new data goes live (the API reads the file once at startup).
 
 ### Template
 
