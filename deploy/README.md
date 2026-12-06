@@ -11,6 +11,8 @@ Steps for the Oracle Linux 9 VM that serves https://chgermai.duckdns.org.
 | `nginx/runbook.conf` | `/etc/nginx/conf.d/runbook.conf` |
 | `systemd/runbook-api.service` | `/etc/systemd/system/runbook-api.service` |
 | `deploy.sh` | run in place from the checkout |
+| `db.sh` | run in place: database check, schema and seed (section 6) |
+| (you create it) | `/etc/runbook-api.env`: data source and database settings, root-owned, mode 600 (section 6) |
 
 > **`nginx/runbook.conf` replaces the live file.** Its port-80 block and its `# managed by Certbot` lines are copied from the live server. Compare it with the live file before installing.
 >
@@ -174,3 +176,108 @@ cd /usr/share/nginx/html && git checkout --detach <commit-before-public-move>
 | `/api/...` returns 502 | Service down (`systemctl status runbook-api`), or the SELinux boolean is off (`getsebool httpd_can_network_connect`, `ausearch -m avc -ts recent`) |
 | Whole site returns 404 | nginx `root` is not `/usr/share/nginx/html/public`, or the pull didn't happen |
 | Permission denied in the service log | Risk R2: check `namei -l` on the path and the `runbook` user's read access |
+| `/api/...` returns 503 `database_unavailable`, health shows `"database": "unreachable"` | Oracle mode only. Run `sudo deploy/db.sh check`. The service log shows only the Oracle error code (for example `DPY-6005`). To fall back to JSON right away, see 6.6. |
+
+## 6. Oracle Autonomous Database (optional data source)
+
+The API can read procedures from Oracle Autonomous Database instead of `data/procedures.json`. **JSON stays the default.** The API uses Oracle only when `/etc/runbook-api.env` sets `RUNBOOK_REPOSITORY=oracle`.
+
+- **Connection:** python-oracledb in thin mode over TLS. You don't need an Oracle client or a wallet.
+- **App user:** `runbook_app` (CREATE SESSION, CREATE TABLE, 100M quota on DATA).
+- **Secrets:** the password and DSN live only in `/etc/runbook-api.env`. They never go in the repo, and the API never logs or returns them.
+
+### 6.0 Prerequisites (OCI console)
+
+- **TLS:** under the Autonomous Database's **Network** settings, *Mutual TLS (mTLS) authentication* is **not required**. TLS without a wallet only works then.
+- **Access control list:** the database's ACL allows the VM's public IP (or the VM reaches the database through a private endpoint).
+- **DSN:** copy the **TLS** connection string (the `(description=...)` string, not mTLS) from *Database connection*.
+
+### 6.1 Code and dependencies
+
+Run a routine deploy (section 3). `deploy.sh` installs the new requirements (`oracledb` and its dependencies) because `backend/requirements.txt` changed. Then install the updated systemd unit, which now has `EnvironmentFile=-/etc/runbook-api.env`:
+
+```bash
+cd /usr/share/nginx/html
+sudo install -m 644 deploy/systemd/runbook-api.service /etc/systemd/system/runbook-api.service
+sudo restorecon -v /etc/systemd/system/runbook-api.service
+sudo systemctl daemon-reload && sudo systemctl restart runbook-api
+curl -s http://127.0.0.1:8000/api/v1/health    # check: "repository":"json","database":"not_used"
+```
+
+### 6.2 Create the env file
+
+```bash
+sudo install -m 600 -o root -g root /dev/null /etc/runbook-api.env
+sudoedit /etc/runbook-api.env
+sudo ls -l /etc/runbook-api.env                 # check: -rw------- root root
+```
+
+Format: `KEY=value`, one per line, no quotes, no `export`. Start with the **JSON set**. The database variables can already be present; the API ignores them while `RUNBOOK_REPOSITORY=json`, but `db.sh` uses them.
+
+```ini
+# JSON set (current live default)
+RUNBOOK_REPOSITORY=json
+RUNBOOK_DB_USER=runbook_app
+RUNBOOK_DB_PASSWORD=<password>
+RUNBOOK_DB_DSN=<TLS (description=...) connect string, on one line>
+```
+
+The **Oracle set** is the same file with one line changed:
+
+```ini
+# Oracle set
+RUNBOOK_REPOSITORY=oracle
+RUNBOOK_DB_USER=runbook_app
+RUNBOOK_DB_PASSWORD=<password>
+RUNBOOK_DB_DSN=<TLS (description=...) connect string, on one line>
+```
+
+The API needs all three `RUNBOOK_DB_*` values only when `RUNBOOK_REPOSITORY=oracle`. If any is missing, the service refuses to start, and the log names the missing variable but not its value.
+
+### 6.3 Check, create the table, seed
+
+`deploy/db.sh` reads the env file, then runs the command as the `runbook` user. Each command prints a single OK or FAIL line, with no password, DSN or host.
+
+```bash
+cd /usr/share/nginx/html
+sudo deploy/db.sh check            # OK: connected; ... or FAIL: ORA-00942: PROCEDURES table not found
+sudo deploy/db.sh schema           # dry run: shows what it would run
+sudo deploy/db.sh schema --yes     # creates PROCEDURES (safe to re-run)
+sudo deploy/db.sh seed             # dry run: validates data/procedures.json, no connection
+sudo deploy/db.sh seed --yes       # OK: 19 inserted, 0 updated, 0 unchanged
+sudo deploy/db.sh check            # OK: connected; PROCEDURES has 19 rows
+```
+
+`seed --yes` uses MERGE, so you can run it again safely. It reports inserted, updated and unchanged rows. It never deletes rows that aren't in the file; it lists them instead.
+
+### 6.4 Switch the API to Oracle (when you decide)
+
+```bash
+sudoedit /etc/runbook-api.env                    # RUNBOOK_REPOSITORY=oracle
+sudo systemctl restart runbook-api
+curl -s http://127.0.0.1:8000/api/v1/health      # check: "repository":"oracle","database":"ok","procedures":19
+curl -s "https://chgermai.duckdns.org/api/v1/procedures?q=bgp&limit=3"
+```
+
+Then open the site and search, open a procedure, and use Back.
+
+### 6.5 Procedure edits while on Oracle
+
+`deploy.sh` still validates `data/procedures.json` and restarts the API, but **the API now reads the database, not the file.** After a deploy that changes procedures, push the changes to the database:
+
+```bash
+sudo /usr/share/nginx/html/deploy/db.sh seed --yes
+```
+
+There's no need to restart: the Oracle repository reads the table on every request.
+
+### 6.6 Fall back to JSON
+
+```bash
+sudoedit /etc/runbook-api.env                    # RUNBOOK_REPOSITORY=json
+sudo systemctl restart runbook-api
+curl -s http://127.0.0.1:8000/api/v1/health      # check: "repository":"json"
+```
+
+Deleting the env file works too: the leading `-` in `EnvironmentFile=-` lets the service start without it, and it then uses JSON.
+

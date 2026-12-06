@@ -21,6 +21,12 @@ Environment=RUNBOOK_CORS_ORIGINS=
 # The checkout is read-only for this user; don't try to write __pycache__.
 Environment=PYTHONDONTWRITEBYTECODE=1
 
+# Data source and database settings (RUNBOOK_REPOSITORY, RUNBOOK_DB_*).
+# root-owned, mode 600; see deploy/README.md section 6. The leading "-" lets
+# the service start without the file (then RUNBOOK_REPOSITORY defaults to json).
+# Values in this file override the Environment= lines above.
+EnvironmentFile=-/etc/runbook-api.env
+
 # Started through the venv's python (a link to the system python3.12) so
 # SELinux sees a normal system binary.
 ExecStart=/opt/runbook-api/venv/bin/python -m uvicorn backend.main:app \
