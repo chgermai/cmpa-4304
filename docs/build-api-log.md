@@ -105,7 +105,21 @@ The owner asked Claude to commit the plan and implement it. All work is on branc
 | 5   | Owner  | Asked for section 3 of `deploy/README.md` to match. |
 | 6   | Claude | Rewrote that section with the same steps, restart note, failure table and manual check, linked to its own Troubleshooting section, and spelled out the commands for installing changed nginx or systemd files (`231296d`). |
 
+## 2026-12-06: Oracle Autonomous Database repository
+
+Branch `feat/oracle-repository`. Not pushed or merged, at the owner's instruction. No database connection has been made.
+
+| #   | Who    | Activity |
+| --- | ------ | -------- |
+| 1   | Owner  | Specified an Oracle Autonomous Database backend: python-oracledb thin mode with TLS and no wallet; app user `runbook_app`; env-only config (`RUNBOOK_REPOSITORY`, `RUNBOOK_DB_*`) with secrets never logged; schema with JSON CLOBs; a pool of 1 to 4; 503 `database_unavailable`; health reporting the repository and database reachability; seed with MERGE and `--yes`, and a check command; an `oracle` test marker and contract test; an `EnvironmentFile` for systemd; JSON stays the live default. Hard rules: no DB connection until told the env vars are set, never handle the password, small commits on the branch, don't merge. |
+| 2   | Claude | Asked three questions. Owner chose: table columns match the model only (no `summary` column; the model's field is `symptom`); move search and paging into the repository (`list(q, category, severity, limit, offset)`); health returns 503 when the database is unreachable. |
+| 3   | Claude | Implemented in 9 commits: oracledb requirement, `.env.example`, `.env` ignore; repository interface refactor with `health()`/`close()`, `DatabaseUnavailable` and 503 handling; env settings with secrets out of `repr`; `schema.sql`; `OracleProcedureRepository`; `schema`/`seed`/`check` commands; `oracle` marker and contract tests; systemd `EnvironmentFile`, `deploy/db.sh` and deploy README section 6; README and logs. |
+| 4   | Claude | Tests: 116 passed, 17 `oracle` tests skipped (no credentials set). Checked that oracledb 26.2.0 and its dependencies install on Python 3.12 for Linux aarch64 and x86_64, and checked the pool parameters against the library without connecting. Python 3.12 wasn't available locally, so the suite ran on 3.14 only. |
+
+**Additions beyond the request:** `python -m backend.db.schema --yes` (applies `schema.sql`, since the VM has no Oracle client) and `deploy/db.sh` (runs the database commands on the VM with the root-only env file, as the `runbook` user).
+
 **Next**
 
-- Routine deploys use `deploy/deploy.sh`.
-- P02: replace `JsonProcedureRepository` with a database-backed repository.
+- Owner tells Claude when the `RUNBOOK_DB_*` variables are set, so the `oracle` tests can run.
+- On the VM: deploy, install the env file and updated unit, then schema, seed and check (deploy README section 6). The owner decides when to switch to `RUNBOOK_REPOSITORY=oracle`.
+- Merge to `main` when the owner approves.

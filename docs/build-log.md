@@ -94,3 +94,34 @@
 - Routine deploys: push, then run `deploy/deploy.sh` on the server. It restarts the API every time.
 - P02: swap the JSON repository for a database behind the same repository interface.
 
+## 2026-12-06 — Oracle Autonomous Database repository (branch `feat/oracle-repository`)
+
+**Done**
+- Added an Oracle Autonomous Database repository next to the JSON one:
+  - **Connection:** python-oracledb thin mode over TLS, so no wallet and no client.
+  - **Pool:** lazy, 1 to 4 connections, closed at shutdown.
+  - **Queries:** bind variables only.
+  - **Errors:** a database failure returns 503 `database_unavailable`.
+  - **Default:** JSON stays the default. Oracle is selected with `RUNBOOK_REPOSITORY=oracle`.
+- Moved search and paging into the repository interface so both data sources share the ranking code and return identical results. Routes and response shapes are unchanged, apart from two fields added to `/health`: `repository` and `database`. Health returns 503 when the database is unreachable.
+- Added `backend/db/schema.sql`, an idempotent `PROCEDURES` table whose list fields are JSON CLOBs with IS JSON checks.
+- Added `schema`, `seed` and `check` commands. Seed uses MERGE, requires `--yes`, and reports inserted, updated and unchanged rows.
+- Settings come from environment variables. The password and DSN are kept out of logs, errors and `repr`. Added `.env.example`, and `.env` is now ignored by git.
+- Deploy:
+  - The systemd unit reads `/etc/runbook-api.env`.
+  - New `deploy/db.sh` runs the database commands on the server.
+  - `deploy/README.md` section 6 covers the setup.
+- Tests: a contract test runs against both repositories, plus a pytest marker `oracle` that skips real-database tests unless the credentials are set. 116 pass and 17 are skipped.
+
+**What worked**
+- A fake connection pool let me test the Oracle repository's binds, row mapping, 503 handling and log safety without a database.
+- Sorting and ranking in shared Python code instead of SQL `ORDER BY`, so results can't drift with database sort settings.
+
+**What didn't / notes**
+- The DSN's parentheses break `. ./.env` in bash, which reads them as an array. `db.sh` and the `.env.example` tip load the file line by line instead.
+- Not yet run against a real database, by design: no connection until the owner confirms the environment variables are set.
+- Python 3.12 isn't installed on the development Mac (only 3.14), so the suite ran on 3.14 only. New modules use `from __future__ import annotations`, as the 3.12 fix requires.
+
+**Next**
+- Owner sets the env vars, then Claude runs the `oracle` tests. On the server: schema, seed, check, then decide when to flip `RUNBOOK_REPOSITORY`.
+

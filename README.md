@@ -3,7 +3,7 @@
 CMPA-4304 capstone project. A searchable web based runbook that guides network operations staff in mitigating common network issues, or escalating them correctly.
 
 - **Frontend:** plain HTML, CSS and JavaScript in `public/`. No framework or build step. It gets all of its data from the API.
-- **Backend:** a read-only FastAPI app in `backend/`, served at `/api/v1`. It is the only code that reads `data/procedures.json`.
+- **Backend:** a read-only FastAPI app in `backend/`, served at `/api/v1`. It is the only code that reads the data. The data comes from `data/procedures.json` by default, or from Oracle Autonomous Database when `RUNBOOK_REPOSITORY=oracle` (see [Data sources](#data-sources)).
 - **Production:** nginx serves `public/` and proxies `/api/` to the API, which runs under uvicorn on the same server. See [deploy/README.md](deploy/README.md).
 
 ## Project structure
@@ -18,6 +18,7 @@ backend/                FastAPI app
   main.py               App setup: routes under /api/v1, errors, CORS, docs at /api/docs
   models.py             Pydantic models (Procedure matches the JSON fields exactly)
   repository.py         Data access interface + JSON-file implementation
+  db/                   Oracle repository, schema.sql, schema/seed/check commands
   search.py             Search and ranking (self-contained, replaceable)
   errors.py             The single JSON error shape
   config.py             Settings from environment variables
@@ -53,6 +54,8 @@ Run the tests:
 pytest
 ```
 
+Tests marked `oracle` need a real database. They're skipped unless `RUNBOOK_DB_USER`, `RUNBOOK_DB_PASSWORD` and `RUNBOOK_DB_DSN` are set. Everything else uses the JSON data or a fake database.
+
 ## API
 
 All endpoints are `GET`, return JSON, and live under `/api/v1`. Interactive docs with descriptions and examples are at `/api/docs`, and the OpenAPI spec is at `/api/openapi.json`.
@@ -62,7 +65,7 @@ All endpoints are `GET`, return JSON, and live under `/api/v1`. Interactive docs
 | `/procedures` | Search and list. Optional `q` (search words), `category`, `severity`, `limit` (1–100, default 20) and `offset`. Response: `{"items": [...], "total", "limit", "offset"}`. Items are summaries: `id`, `title`, `category`, `severity` and `symptom`. |
 | `/procedures/{id}` | One full procedure (all 10 fields), or 404 `procedure_not_found` |
 | `/categories` | `[{"name", "count"}]`, sorted by name |
-| `/health` | `{"status": "ok", "procedures": <count>, "version"}` |
+| `/health` | `{"status", "procedures", "version", "repository", "database"}`. `repository` is `json` or `oracle`. `database` is `not_used`, `ok` or `unreachable`. Returns 503 with `"status": "unavailable"` when the database is unreachable. Never includes connection details. |
 
 Examples:
 
@@ -78,19 +81,40 @@ Every error has the same shape:
 { "error": { "code": "procedure_not_found", "message": "No procedure with id 'rb-99'.", "details": null } }
 ```
 
-The codes are `procedure_not_found`, `not_found`, `method_not_allowed`, `validation_error` (with the bad parameters in `details`), `http_error` and `internal_error`.
+The codes are `procedure_not_found`, `not_found`, `method_not_allowed`, `validation_error` (with the bad parameters in `details`), `database_unavailable` (HTTP 503, Oracle mode only), `http_error` and `internal_error`.
 
 ### Configuration
 
 | Environment variable | Default | Purpose |
 |---|---|---|
-| `RUNBOOK_DATA_PATH` | `data/procedures.json` | Procedures file |
+| `RUNBOOK_REPOSITORY` | `json` | Data source: `json` or `oracle` |
+| `RUNBOOK_DATA_PATH` | `data/procedures.json` | Procedures file (json repository) |
+| `RUNBOOK_DB_USER`, `RUNBOOK_DB_PASSWORD`, `RUNBOOK_DB_DSN` | none | Oracle login and TLS `(description=...)` connect string. Required only for `oracle`. Never logged. |
 | `RUNBOOK_CORS_ORIGINS` | empty (CORS off) | Comma-separated exact origins allowed to call the API from another site. Not needed in production, where the page and the API share an origin. |
 | `RUNBOOK_SERVE_STATIC` | `0` | `1` = also serve `public/` (local dev only) |
 
+## Data sources
+
+The API reads procedures through a repository interface (`backend/repository.py`). Two implementations return identical results:
+
+| `RUNBOOK_REPOSITORY` | Reads from | Notes |
+|---|---|---|
+| `json` (default) | `data/procedures.json` | Loaded and validated once at startup. Edits need an API restart, which every deploy does. |
+| `oracle` | `PROCEDURES` table in Oracle Autonomous Database | python-oracledb thin mode over TLS, with no wallet and no Oracle client. A connection pool of 1 to 4 connections opens on the first request. Rows are validated with the same model. If the database is down, data endpoints return 503 `database_unavailable` and health reports `"database": "unreachable"`. |
+
+Both repositories filter by category and severity, then rank and page the results with the same shared code, so ordering never differs between them. To get the data into Oracle:
+
+```bash
+python -m backend.db.schema --yes   # create PROCEDURES (idempotent)
+python -m backend.db.seed --yes     # MERGE data/procedures.json into it (idempotent)
+python -m backend.db.check          # OK/FAIL, row count
+```
+
+All three read the `RUNBOOK_DB_*` variables (see `.env.example`). On the server, run them through `deploy/db.sh`; see [deploy/README.md](deploy/README.md) section 6. While the API uses Oracle, procedure edits go live after `seed --yes`, not after a restart.
+
 ## How the data is processed
 
-1. **Validated at startup.** The API loads `data/procedures.json` once, when it starts. Every record is checked against the `Procedure` model: exactly the 10 fields, correct types, an `id` in `rb-NN` format, no blank text fields, and no duplicate ids. If anything is wrong, the API **refuses to start** and lists every bad record and field. It never serves partial data.
+1. **Validated at startup.** With the default JSON data source, the API loads `data/procedures.json` once, when it starts. Every record is checked against the `Procedure` model: exactly the 10 fields, correct types, an `id` in `rb-NN` format, no blank text fields, and no duplicate ids. If anything is wrong, the API **refuses to start** and lists every bad record and field. It never serves partial data.
 2. **Edits need a restart.** The file is not re-read while the API runs. Locally, `--reload` restarts it when you save Python files. Restart it by hand after editing the data. On the server, `deploy/deploy.sh` restarts the API on **every** deploy.
 3. **Search** (`backend/search.py`). The query is split into words. A procedure matches only if **every** word appears (case-insensitive) somewhere in its `title`, `keywords`, `symptom` or `category`, so adding words narrows the results: `bgp firmware` is stricter than `bgp`. Results are ranked: a word in the title counts most (3), then in keywords (2), then in the symptom or category (1). Ties stay in id order. `checks`, `resolution` and `escalate_if` are **not** searched, so put the words people will search for in `keywords`.
 4. **Category chips.** The chips come from `/categories`, sorted alphabetically, with "All" first. A new category appears as a chip automatically. Chip and search filters combine, and the server applies both.
