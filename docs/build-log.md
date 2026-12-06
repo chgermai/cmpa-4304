@@ -60,3 +60,35 @@
 **Next**
 - Reconcile the deploy files with production, deploy, and confirm Certbot renewal still works (risk R1).
 
+## 2026-12-05 — Deployed the API to production
+
+**Done**
+- Deployed the FastAPI backend and API-first frontend to https://chgermai.duckdns.org, following `deploy/README.md`:
+  - Installed Python 3.12.
+  - Created the unprivileged `runbook` service user and the venv in `/opt/runbook-api`.
+  - Turned on the SELinux boolean so nginx can reach the API.
+  - Installed the systemd unit and the new `runbook.conf`, with nginx's root now `public/`.
+  - Switched over.
+- Reconciled `deploy/nginx/` with production before installing:
+  - Certbot uses the nginx authenticator, so the challenge locations were dropped.
+  - The port-80 block and the Certbot lines were copied exactly.
+  - `00-ip-redirect.conf` was left as it was on the server (it has an IPv6 listen); the repo holds an exact copy.
+- Fixed a startup failure on Python 3.12 (`c970561`).
+- All post-deploy checks passed:
+  - The site, `/api/v1/health` and `/api/docs` work.
+  - `/data/...`, `/.git/HEAD` and `/backend/...` return 404.
+  - `certbot renew --dry-run` passes (risk R1).
+  - The service user's read check passes (risk R2).
+
+**What worked**
+- Comparing every deploy file with the live config before installing. It caught that Certbot uses the nginx authenticator, and an IPv6 listen the redirect draft would have dropped.
+- Staging the nginx config and testing it with `nginx -t` before the pull, then switching over in one short step.
+- Checking the data in `deploy.sh` before restarting, so bad data can't take the API down.
+
+**What didn't / notes**
+- `backend/repository.py` failed at import on the server's Python 3.12. A method named `list` shadowed the builtin in a later annotation. Local tests ran on Python 3.14, which evaluates annotations later and hid the bug. Fixed with `from __future__ import annotations`, plus a regression test that catches it on 3.14 too. Lesson: test on the same Python version as production.
+
+**Next**
+- Routine deploys: push, then run `deploy/deploy.sh` on the server. It restarts the API every time.
+- P02: swap the JSON repository for a database behind the same repository interface.
+

@@ -94,8 +94,14 @@ The owner asked Claude to commit the plan and implement it. All work is on branc
 
 **Lesson:** test on the same Python version as production. The local tests ran on 3.14, whose deferred annotations hid an import-time failure that 3.12 hits.
 
+## 2026-12-05: Production deployment
+
+| #   | Who    | Activity |
+| --- | ------ | -------- |
+| 1   | Owner  | Deployed to the VM following `deploy/README.md`, including the Python 3.12 fix. Reported that all checks passed: site and API up, private paths return 404, `certbot renew --dry-run` passes (R1), and the service user's read check passes (R2). |
+| 2   | Claude | Added the deployment entries to `docs/build-log.md` and this log. Marked risks R1 and R2 as resolved and the plan as deployed. |
+
 **Next**
 
-- Owner reviews the branch and does a visual check in a real browser.
-- Owner compares `deploy/nginx/*.conf` and the unit with production, then runs `deploy/README.md` (resolving risks R1 and R2).
-- Merge `feat/fastapi-backend` to `main` once the deploy files are reconciled.
+- Routine deploys use `deploy/deploy.sh`.
+- P02: replace `JsonProcedureRepository` with a database-backed repository.
