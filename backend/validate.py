@@ -7,26 +7,13 @@ Defaults to data/procedures.json. Prints "OK: <n> procedures" and exits 0, or
 lists every problem and exits 1.
 """
 
-import json
 import sys
 from pathlib import Path
 
-from backend.models import ProcedureDataError, parse_procedures
+from backend.models import ProcedureDataError
+from backend.repository import load_procedures_file
 
 DEFAULT_PATH = Path("data/procedures.json")
-
-
-def load_procedures_file(path: Path):
-    """Read and validate a procedures JSON file. Raises ProcedureDataError."""
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise ProcedureDataError(str(path), ["file not found"]) from None
-    except json.JSONDecodeError as exc:
-        raise ProcedureDataError(
-            str(path), [f"not valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})"]
-        ) from None
-    return parse_procedures(raw, source=str(path))
 
 
 def main(argv: list[str]) -> int:

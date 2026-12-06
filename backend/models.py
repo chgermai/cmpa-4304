@@ -108,6 +108,15 @@ class Procedure(BaseModel):
     )
 
 
+class CategoryCount(BaseModel):
+    """A category and how many procedures it holds."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{"name": "BGP & Routing", "count": 4}]})
+
+    name: str = Field(description="Category name, usable as the `category` filter on GET /procedures.")
+    count: int = Field(ge=0, description="Number of procedures in this category.")
+
+
 class ProcedureDataError(Exception):
     """The procedure data is invalid. `problems` lists every issue found."""
 

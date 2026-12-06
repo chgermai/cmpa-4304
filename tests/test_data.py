@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from backend.models import Procedure
-from backend.validate import load_procedures_file, main
+from backend.repository import load_procedures_file
+from backend.validate import main
 
 DATA_FILE = Path(__file__).resolve().parent.parent / "data" / "procedures.json"
 
