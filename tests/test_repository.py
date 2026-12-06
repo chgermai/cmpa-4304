@@ -13,8 +13,8 @@ from backend.repository import (
 )
 
 
-def ids(procedures):
-    return [p.id for p in procedures]
+def ids(results):
+    return [p.id for p in results.items]
 
 
 def test_list_is_in_numeric_id_order(repo):
@@ -34,7 +34,7 @@ def test_filters_combine(repo):
 
 
 def test_unknown_filter_value_returns_empty(repo):
-    assert repo.list(category="Nope") == []
+    assert repo.list(category="Nope").items == []
 
 
 def test_get(repo):
@@ -44,13 +44,15 @@ def test_get(repo):
 
 def test_categories_and_count(repo):
     assert [(c.name, c.count) for c in repo.categories()] == [("Routing", 2), ("Switching", 2)]
-    assert repo.count() == 4
+    health = repo.health()
+    assert (health.repository, health.database, health.procedures) == ("json", "not_used", 4)
+    assert health.available
 
 
 def test_json_repository_loads_real_file():
     path = Path(__file__).resolve().parent.parent / "data" / "procedures.json"
     repo = JsonProcedureRepository(path)
-    assert repo.count() == sum(c.count for c in repo.categories()) > 0
+    assert repo.health().procedures == sum(c.count for c in repo.categories()) > 0
 
 
 def test_json_repository_fails_loudly_on_bad_file(tmp_path):
@@ -64,5 +66,16 @@ def test_json_repository_fails_loudly_on_bad_file(tmp_path):
 def test_annotations_resolve_despite_list_method(cls):
     # The `list` method must not shadow the builtin in annotations. Python
     # 3.12 evaluates them at import; reading them forces the same on 3.14.
-    for name in ("list", "categories", "get", "count"):
+    for name in ("list", "categories", "get", "health"):
         typing.get_type_hints(getattr(cls, name))
+
+
+def test_list_searches_ranks_and_pages(repo):
+    results = repo.list(q="bgp")
+    assert ids(results) == ["rb-1", "rb-10", "rb-2"] and results.total == 3
+    page = repo.list(q="bgp", limit=1, offset=1)
+    assert ids(page) == ["rb-10"] and page.total == 3
+
+
+def test_empty_filter_strings_mean_no_filter(repo):
+    assert repo.list(category="", severity="").total == 4

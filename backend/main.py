@@ -64,8 +64,11 @@ def create_app(settings: Settings | None = None, repository: ProcedureRepository
             except ProcedureDataError as exc:
                 log.critical("Refusing to start: %s", exc)
                 raise
-            log.info("Loaded %d procedures from %s", app.state.repository.count(), settings.data_path)
-        yield
+            log.info("Loaded %d procedures from %s", app.state.repository.health().procedures, settings.data_path)
+        try:
+            yield
+        finally:
+            app.state.repository.close()
 
     app = FastAPI(
         title="Network Operations Runbook API",

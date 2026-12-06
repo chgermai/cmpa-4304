@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 
 from backend.dependencies import get_repository
+from backend.errors import DATABASE_UNAVAILABLE
 from backend.models import CategoryCount
 from backend.repository import ProcedureRepository
 
@@ -14,6 +15,7 @@ router = APIRouter(tags=["categories"])
     operation_id="listCategories",
     summary="List categories with procedure counts",
     response_model=list[CategoryCount],
+    responses={503: DATABASE_UNAVAILABLE},
 )
 def list_categories(
     repo: Annotated[ProcedureRepository, Depends(get_repository)],

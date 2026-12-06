@@ -15,6 +15,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from backend.models import ErrorResponse
+from backend.repository import DatabaseUnavailable
+
 log = logging.getLogger("backend")
 
 
@@ -39,6 +42,15 @@ def error_example(code: str, message: str, details: Any = None) -> dict:
 
 HTTP_CODES = {404: "not_found", 405: "method_not_allowed"}
 
+DATABASE_UNAVAILABLE_MESSAGE = "The procedure database is unavailable. Try again shortly."
+
+# OpenAPI `responses` entry shared by every endpoint that reads procedures.
+DATABASE_UNAVAILABLE = {
+    "model": ErrorResponse,
+    "description": "The procedure database is unreachable (oracle repository only).",
+    "content": error_example("database_unavailable", DATABASE_UNAVAILABLE_MESSAGE),
+}
+
 
 async def _api_error(request: Request, exc: ApiError):
     return error_response(exc.status_code, exc.code, exc.message, exc.details)
@@ -60,6 +72,11 @@ async def _validation_error(request: Request, exc: RequestValidationError):
     return error_response(422, "validation_error", "One or more request parameters are invalid.", details)
 
 
+async def _database_unavailable(request: Request, exc: DatabaseUnavailable):
+    # The cause was already logged (without connection details) where it was raised.
+    return error_response(503, "database_unavailable", DATABASE_UNAVAILABLE_MESSAGE)
+
+
 async def _unhandled_error(request: Request, exc: Exception):
     log.exception("Unhandled error on %s %s", request.method, request.url.path)
     return error_response(500, "internal_error", "Internal server error.")
@@ -69,4 +86,5 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ApiError, _api_error)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(DatabaseUnavailable, _database_unavailable)
     app.add_exception_handler(Exception, _unhandled_error)

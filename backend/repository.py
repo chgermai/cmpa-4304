@@ -1,9 +1,14 @@
 """Data access for procedures.
 
 Routers depend only on the `ProcedureRepository` interface, never on where the
-data lives. Today the data comes from data/procedures.json
-(`JsonProcedureRepository`). A later database version implements the same
-methods, and nothing above this module changes.
+data lives. Two implementations:
+
+- `JsonProcedureRepository` (default): data/procedures.json, loaded at startup.
+- `OracleProcedureRepository` (backend/db/oracle_repository.py): Oracle
+  Autonomous Database, selected with RUNBOOK_REPOSITORY=oracle.
+
+Both return identical results: filters narrow the rows, then the shared
+`search` module ranks them and `page_results` applies limit/offset.
 """
 
 # Deferred (string) annotations: the classes below define a method named
@@ -13,10 +18,12 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from backend.models import CategoryCount, Procedure, ProcedureDataError, parse_procedures
+from backend.search import search
 
 
 def procedure_sort_key(procedure: Procedure) -> tuple[int, str]:
@@ -25,11 +32,50 @@ def procedure_sort_key(procedure: Procedure) -> tuple[int, str]:
     return (int(number), procedure.id)
 
 
-class ProcedureRepository(Protocol):
-    """Read access to procedures. All lists are returned in id order."""
+@dataclass(frozen=True)
+class ProcedureResults:
+    """One page of matches. `total` counts all matches, not just this page."""
 
-    def list(self, category: str | None = None, severity: str | None = None) -> list[Procedure]:
-        """Procedures matching the filters (exact match, case-insensitive). None = no filter."""
+    items: list[Procedure]
+    total: int
+
+
+@dataclass(frozen=True)
+class RepositoryHealth:
+    """What /health reports about the data source. Never contains connection details.
+
+    repository: "json" or "oracle"
+    database:   "not_used" (json), "ok" or "unreachable" (oracle)
+    procedures: number of procedures, or None if it could not be counted
+    """
+
+    repository: str
+    database: str
+    procedures: int | None
+
+    @property
+    def available(self) -> bool:
+        return self.database != "unreachable"
+
+
+class DatabaseUnavailable(Exception):
+    """The database could not be reached or failed. Carries no connection details;
+    the API turns it into HTTP 503 `database_unavailable`."""
+
+
+class ProcedureRepository(Protocol):
+    """Read access to procedures."""
+
+    def list(
+        self,
+        q: str | None = None,
+        category: str | None = None,
+        severity: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> ProcedureResults:
+        """Procedures matching the filters (exact, case-insensitive; None = no filter)
+        and the search text `q`. Ranked best first when `q` is given, otherwise id order."""
         ...
 
     def get(self, procedure_id: str) -> Procedure | None:
@@ -40,37 +86,66 @@ class ProcedureRepository(Protocol):
         """Each category with its number of procedures, sorted by name."""
         ...
 
-    def count(self) -> int:
-        """Total number of procedures."""
+    def health(self) -> RepositoryHealth:
+        """Data source status. Must not raise for an unreachable database."""
         ...
+
+    def close(self) -> None:
+        """Release resources (connection pool). Called at app shutdown."""
+        ...
+
+
+def matches_filters(procedure: Procedure, category: str | None, severity: str | None) -> bool:
+    """Exact, case-insensitive category/severity match. None or "" = no filter."""
+    return (not category or procedure.category.casefold() == category.casefold()) and (
+        not severity or procedure.severity.casefold() == severity.casefold()
+    )
+
+
+def page_results(filtered: list[Procedure], q: str | None, limit: int, offset: int) -> ProcedureResults:
+    """Rank already-filtered procedures with the search module, then page them.
+    Shared by every repository so ordering is identical across data sources."""
+    ordered = sorted(filtered, key=procedure_sort_key)
+    matches = search(ordered, q)
+    return ProcedureResults(items=matches[offset : offset + limit], total=len(matches))
+
+
+def count_categories(procedures: list[Procedure]) -> list[CategoryCount]:
+    counts = Counter(p.category for p in procedures)
+    return [CategoryCount(name=name, count=n) for name, n in sorted(counts.items())]
 
 
 class InMemoryProcedureRepository:
     """Holds already-validated procedures in memory. Also used directly by tests."""
 
+    kind = "json"
+
     def __init__(self, procedures: list[Procedure]):
         self._procedures = sorted(procedures, key=procedure_sort_key)
         self._by_id = {p.id: p for p in self._procedures}
 
-    def list(self, category: str | None = None, severity: str | None = None) -> list[Procedure]:
-        cat = category.casefold() if category else None
-        sev = severity.casefold() if severity else None
-        return [
-            p
-            for p in self._procedures
-            if (cat is None or p.category.casefold() == cat)
-            and (sev is None or p.severity.casefold() == sev)
-        ]
+    def list(
+        self,
+        q: str | None = None,
+        category: str | None = None,
+        severity: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> ProcedureResults:
+        filtered = [p for p in self._procedures if matches_filters(p, category, severity)]
+        return page_results(filtered, q, limit, offset)
 
     def get(self, procedure_id: str) -> Procedure | None:
         return self._by_id.get(procedure_id)
 
     def categories(self) -> list[CategoryCount]:
-        counts = Counter(p.category for p in self._procedures)
-        return [CategoryCount(name=name, count=n) for name, n in sorted(counts.items())]
+        return count_categories(self._procedures)
 
-    def count(self) -> int:
-        return len(self._procedures)
+    def health(self) -> RepositoryHealth:
+        return RepositoryHealth(repository=self.kind, database="not_used", procedures=len(self._procedures))
+
+    def close(self) -> None:
+        pass
 
 
 def load_procedures_file(path: Path) -> list[Procedure]:

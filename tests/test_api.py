@@ -9,6 +9,7 @@ from backend.config import load_settings
 from backend.dependencies import get_repository
 from backend.main import create_app
 from backend.models import ProcedureDataError
+from backend.repository import DatabaseUnavailable, RepositoryHealth
 
 API = "/api/v1"
 
@@ -42,7 +43,13 @@ def assert_error(response, status, code):
 def test_health(client):
     r = client.get(f"{API}/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "procedures": 4, "version": "1.0.0"}
+    assert r.json() == {
+        "status": "ok",
+        "procedures": 4,
+        "version": "1.0.0",
+        "repository": "json",
+        "database": "not_used",
+    }
 
 
 # --- categories ---------------------------------------------------------------
@@ -215,3 +222,51 @@ def test_real_data_smoke():
     with TestClient(create_app(settings())) as c:
         assert c.get(f"{API}/procedures/rb-03").status_code == 200
         assert c.get(f"{API}/procedures", params={"q": "bgp"}).json()["total"] > 0
+
+
+# --- database unavailable (fake repository; no real database) ----------------
+
+
+class DownRepository:
+    """Behaves like the Oracle repository when the database is unreachable."""
+
+    kind = "oracle"
+
+    def list(self, **kwargs):
+        raise DatabaseUnavailable()
+
+    def get(self, procedure_id):
+        raise DatabaseUnavailable()
+
+    def categories(self):
+        raise DatabaseUnavailable()
+
+    def health(self):
+        return RepositoryHealth(repository="oracle", database="unreachable", procedures=None)
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def down_client():
+    with TestClient(create_app(settings(), repository=DownRepository())) as c:
+        yield c
+
+
+@pytest.mark.parametrize("path", ["/procedures", "/procedures/rb-1", "/categories"])
+def test_database_unavailable_is_503(down_client, path):
+    error = assert_error(down_client.get(API + path), 503, "database_unavailable")
+    assert error["details"] is None
+
+
+def test_health_reports_unreachable_database_as_503(down_client):
+    r = down_client.get(f"{API}/health")
+    assert r.status_code == 503
+    assert r.json() == {
+        "status": "unavailable",
+        "procedures": None,
+        "version": "1.0.0",
+        "repository": "oracle",
+        "database": "unreachable",
+    }

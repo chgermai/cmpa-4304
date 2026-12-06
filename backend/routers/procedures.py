@@ -3,10 +3,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query
 
 from backend.dependencies import get_repository
-from backend.errors import ApiError, error_example
+from backend.errors import DATABASE_UNAVAILABLE, ApiError, error_example
 from backend.models import ErrorResponse, Procedure, ProcedurePage, ProcedureSummary
 from backend.repository import ProcedureRepository
-from backend.search import search
 
 router = APIRouter(tags=["procedures"])
 
@@ -28,7 +27,7 @@ VALIDATION_ERROR = {
     operation_id="listProcedures",
     summary="Search and list procedures",
     response_model=ProcedurePage,
-    responses={422: VALIDATION_ERROR},
+    responses={422: VALIDATION_ERROR, 503: DATABASE_UNAVAILABLE},
 )
 def list_procedures(
     repo: Repo,
@@ -63,11 +62,10 @@ def list_procedures(
     match from `items`, then fetch the full procedure with GET /api/v1/procedures/{id}.
     Unknown category or severity values return an empty page, not an error.
     """
-    matches = search(repo.list(category=category, severity=severity), q)
-    page = matches[offset : offset + limit]
+    results = repo.list(q=q, category=category, severity=severity, limit=limit, offset=offset)
     return ProcedurePage(
-        items=[ProcedureSummary.from_procedure(p) for p in page],
-        total=len(matches),
+        items=[ProcedureSummary.from_procedure(p) for p in results.items],
+        total=results.total,
         limit=limit,
         offset=offset,
     )
@@ -83,7 +81,8 @@ def list_procedures(
             "model": ErrorResponse,
             "description": "No procedure has this id.",
             "content": error_example("procedure_not_found", "No procedure with id 'rb-99'."),
-        }
+        },
+        503: DATABASE_UNAVAILABLE,
     },
 )
 def get_procedure(

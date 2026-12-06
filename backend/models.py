@@ -155,22 +155,33 @@ class ProcedurePage(BaseModel):
 
 
 class Health(BaseModel):
-    """Service status."""
+    """Service status, including which data source is in use and whether it is reachable.
+    Never includes connection details."""
 
     model_config = ConfigDict(
-        json_schema_extra={"examples": [{"status": "ok", "procedures": 19, "version": "1.0.0"}]}
+        json_schema_extra={
+            "examples": [
+                {"status": "ok", "procedures": 19, "version": "1.0.0", "repository": "json", "database": "not_used"},
+                {"status": "ok", "procedures": 19, "version": "1.0.0", "repository": "oracle", "database": "ok"},
+            ]
+        }
     )
 
-    status: str = Field(description='Always "ok" when the API is serving requests.')
-    procedures: int = Field(description="Number of procedures loaded.")
+    status: str = Field(description='"ok", or "unavailable" (HTTP 503) when the database cannot be reached.')
+    procedures: int | None = Field(description="Number of procedures available, or null if the database is unreachable.")
     version: str = Field(description="API version.")
+    repository: str = Field(description='Data source in use: "json" or "oracle".')
+    database: str = Field(
+        description='Database reachability: "not_used" (json repository), "ok" or "unreachable".'
+    )
 
 
 class ErrorBody(BaseModel):
     code: str = Field(
         description=(
             "Stable machine-readable code: `procedure_not_found`, `not_found`, "
-            "`method_not_allowed`, `validation_error`, `http_error` or `internal_error`."
+            "`method_not_allowed`, `validation_error`, `database_unavailable`, `http_error` "
+            "or `internal_error`."
         )
     )
     message: str = Field(description="Human-readable explanation.")
