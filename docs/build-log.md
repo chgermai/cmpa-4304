@@ -132,6 +132,11 @@
 - `pytest -m oracle`: 17 passed, including parity with the JSON repository. Full suite: 133 passed, none skipped.
 - The API in Oracle mode returned the same health, search results and 404s as JSON mode. A scan of the log found no password, DSN or host.
 
+**Merged**
+- Fast-forwarded `main` to the branch (`015c19f`; no merge commit, since `main` hadn't moved). Tests on `main`: 116 passed, 17 `oracle` skipped (no credentials loaded). Pushed `main`.
+- Deleted `feat/oracle-repository` locally and on GitHub after confirming it was fully merged.
+- Effect on the next server deploy: `deploy.sh` installs `oracledb`, and the API stays on JSON until the updated systemd unit and `/etc/runbook-api.env` are installed.
+
 **Next**
 - On the server: deploy, install the env file and updated unit, then run `check`. The database is already seeded, so `seed --yes` will report 19 unchanged. The owner decides when to flip `RUNBOOK_REPOSITORY`.
 

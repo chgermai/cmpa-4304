@@ -119,10 +119,13 @@ Branch `feat/oracle-repository`. Not pushed or merged, at the owner's instructio
 | 5   | Owner  | Added the Mac's IP to the database ACL and put the credentials in `~/.config/runbook/oracle.env` (mode 600). Asked Claude to run all steps. |
 | 6   | Claude | Confirmed the variables weren't in its shell (checked presence only), then loaded the owner's file line by line in each command without printing it. Ran `check` (missing table, as expected), `schema --yes` twice (idempotent), `seed --yes` twice (19 inserted, then 19 unchanged), and `check` (19 rows). `pytest -m oracle`: 17 passed; full suite: 133 passed. Ran the API in Oracle mode: same results as JSON mode, no secrets in the log. |
 | 7   | Owner  | Asked Claude to push the branch. Claude confirmed no `.env` file is tracked, then pushed `feat/oracle-repository`. It was not merged. |
+| 8   | Owner  | Asked Claude to merge the branch into `main`. |
+| 9   | Claude | Fast-forwarded `main` to `015c19f` (no merge commit), ran the tests (116 passed, 17 `oracle` skipped), and pushed `main`. |
+| 10  | Owner  | Asked Claude to delete the branch. |
+| 11  | Claude | Confirmed `feat/oracle-repository` was fully merged, then deleted it locally and on GitHub. `main` is the only branch. |
 
 **Additions beyond the request:** `python -m backend.db.schema --yes` (applies `schema.sql`, since the VM has no Oracle client) and `deploy/db.sh` (runs the database commands on the VM with the root-only env file, as the `runbook` user).
 
 **Next**
 
 - On the VM: deploy, install the env file and updated unit, then run check (deploy README section 6). The database is already seeded. The owner decides when to switch to `RUNBOOK_REPOSITORY=oracle`.
-- Merge to `main` when the owner approves.
