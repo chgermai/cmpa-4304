@@ -9,24 +9,25 @@ Steps for the Oracle Linux 9 VM that serves https://chgermai.duckdns.org.
 | File | Installs to |
 |---|---|
 | `nginx/runbook.conf` | `/etc/nginx/conf.d/runbook.conf` |
-| `nginx/00-ip-redirect.conf` | `/etc/nginx/conf.d/00-ip-redirect.conf` |
 | `systemd/runbook-api.service` | `/etc/systemd/system/runbook-api.service` |
 | `deploy.sh` | run in place from the checkout |
 
-> **The two nginx files are drafts.** They were written from the build log, not copied from the server. Compare each with the live file and reconcile the differences **before** installing. Do this especially for the Certbot lines in `runbook.conf`.
+> **`nginx/runbook.conf` replaces the live file.** Its port-80 block and its `# managed by Certbot` lines are copied from the live server. Compare it with the live file before installing.
+>
+> **`nginx/00-ip-redirect.conf` is a reference copy only.** It is not installed; the live file stays as it is.
 
 ---
 
 ## 1. Before you start (baseline)
 
 ```bash
-# Certbot: how does renewal work today? (risk R1)
-sudo cat /etc/letsencrypt/renewal/chgermai.duckdns.org.conf   # note authenticator = and webroot_path =
+# Certbot: renewal baseline (risk R1)
+sudo grep authenticator /etc/letsencrypt/renewal/chgermai.duckdns.org.conf   # expected: authenticator = nginx
 sudo certbot renew --dry-run                                    # must pass now, so we have a baseline
 systemctl list-timers | grep -i certbot                         # renewal timer is active
 
 # Live nginx config, to compare with deploy/nginx/
-sudo cat /etc/nginx/conf.d/runbook.conf /etc/nginx/conf.d/00-ip-redirect.conf
+sudo cat /etc/nginx/conf.d/runbook.conf
 ls /etc/nginx/default.d/
 
 # Permissions along the path the service will read (risk R2)
@@ -34,7 +35,7 @@ namei -l /usr/share/nginx/html/data/procedures.json
 sudo -n true && echo "opc has passwordless sudo"
 ```
 
-If `authenticator = webroot`, the `/.well-known/acme-challenge/` locations in `runbook.conf` must use a `root` equal to `webroot_path`. The draft uses `/usr/share/nginx/html`, the old web root. If `authenticator = nginx`, keep the `# managed by Certbot` lines exactly as they are in the live file.
+Certbot uses the **nginx** authenticator. During renewal it finds the server block for `chgermai.duckdns.org` and temporarily adds its own challenge handling, so `runbook.conf` has no `/.well-known/acme-challenge/` location. What renewal needs is that the `server_name` and the `# managed by Certbot` lines stay exactly as on the live server.
 
 ## 2. First-time setup
 
@@ -61,21 +62,19 @@ getsebool httpd_can_network_connect              # check: --> on
 
 **2.4 Stage the nginx config and systemd unit**
 
-Install the files from GitHub (`main` must already contain them) without pulling the checkout yet.
+This installs only `runbook.conf` and the systemd unit. `00-ip-redirect.conf` is left alone. Install the files from GitHub (`main` must already contain them) without pulling the checkout yet.
 ```bash
 cd /usr/share/nginx/html && git fetch
 sudo cp -a /etc/nginx/conf.d/runbook.conf       /etc/nginx/conf.d/runbook.conf.bak-$(date +%Y%m%d)
-sudo cp -a /etc/nginx/conf.d/00-ip-redirect.conf /etc/nginx/conf.d/00-ip-redirect.conf.bak-$(date +%Y%m%d)
 git show origin/main:deploy/nginx/runbook.conf             | sudo tee /etc/nginx/conf.d/runbook.conf >/dev/null
-git show origin/main:deploy/nginx/00-ip-redirect.conf      | sudo tee /etc/nginx/conf.d/00-ip-redirect.conf >/dev/null
 git show origin/main:deploy/systemd/runbook-api.service    | sudo tee /etc/systemd/system/runbook-api.service >/dev/null
-sudo restorecon -v /etc/nginx/conf.d/*.conf /etc/systemd/system/runbook-api.service
+sudo restorecon -v /etc/nginx/conf.d/runbook.conf /etc/systemd/system/runbook-api.service
 sudo systemctl daemon-reload
 sudo nginx -t                                    # check: syntax is ok / test is successful
 ```
 nginx keeps running the old config until it is reloaded in 2.5.
 
-> **Backups in conf.d:** nginx only loads `*.conf` files from `conf.d/`, so the `.bak-*` backups above are ignored by nginx.
+> **Backup in conf.d:** nginx only loads `*.conf` files from `conf.d/`, so the `.bak-*` backup above is ignored by nginx.
 
 **2.5 Switch-over**
 ```bash
@@ -129,9 +128,8 @@ Changes to `deploy/nginx/` or `deploy/systemd/` are not applied automatically. T
 ## 4. Rollback
 
 ```bash
-# nginx: restore the backups from 2.4
+# nginx: restore the backup from 2.4
 sudo cp -a /etc/nginx/conf.d/runbook.conf.bak-YYYYMMDD       /etc/nginx/conf.d/runbook.conf
-sudo cp -a /etc/nginx/conf.d/00-ip-redirect.conf.bak-YYYYMMDD /etc/nginx/conf.d/00-ip-redirect.conf
 sudo nginx -t && sudo systemctl reload nginx
 
 # API

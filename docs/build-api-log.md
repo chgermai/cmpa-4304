@@ -75,6 +75,13 @@ The owner asked Claude to commit the plan and implement it. All work is on branc
 - pytest prints one deprecation warning: Starlette's TestClient now prefers `httpx2` over `httpx`. httpx was kept, because adding a dependency needs the owner's approval.
 - Not tested in a real browser. The jsdom run covers the behavior, but not the visual look.
 
+## 2026-12-05: nginx reconciled with production
+
+| #   | Who    | Activity |
+| --- | ------ | -------- |
+| 1   | Owner  | Compared `deploy/` with production. Certbot uses the `nginx` authenticator. Provided the live port-80 server block. The live `00-ip-redirect.conf` has an IPv6 listen the draft lacked, so it won't be installed. Step 2.4 installs only `runbook.conf` and the systemd unit. |
+| 2   | Claude | `runbook.conf`: removed the `/.well-known/acme-challenge/` locations, copied the port-80 block verbatim, kept the `# managed by Certbot` lines, kept `root` at `public/`, the `/api/` proxy and the deny rules (the dotfile rule replaces the old `location ~ /\.git`). Updated `deploy/README.md` (install table, baseline, step 2.4, rollback) and risk R1 in the plan. Marked `00-ip-redirect.conf` as not installed and waiting for the live content. |
+
 **Next**
 
 - Owner reviews the branch and does a visual check in a real browser.
