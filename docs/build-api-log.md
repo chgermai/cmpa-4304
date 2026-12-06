@@ -52,7 +52,31 @@ Still planning only. Only `build-api-plan.md` and this log changed.
 | 1   | Owner  | Flagged risks: **High**: Certbot configuration failure after the move to `public/`; must be tested and resolved after the config changes. **Medium**: service user permissions need confirming and updating if needed. Downtime during the switch-over is not a concern. |
 | 2   | Claude | Added plan section 11 (risks R1 and R2, each with causes, before/after checks and fixes) and reworded the switch-over step to note the accepted downtime.                                                                                                                |
 
+## 2026-12-05: Implementation
+
+The owner asked Claude to commit the plan and implement it. All work is on branch `feat/fastapi-backend` and has not been pushed. The live server was not touched.
+
+| #   | Who    | Activity |
+| --- | ------ | -------- |
+| 1   | Owner  | Approved the plan: commit it, then implement. Open decisions D2–D8 went ahead with their defaults. |
+| 2   | Claude | Committed the plan and log, then implemented plan section 9 as separate commits: pinned requirements; move of the site into `public/`; `Procedure` model with strict validation and `python -m backend.validate`; repository interface + JSON repository; search module; FastAPI app (routes, error shape, CORS, docs); API-driven frontend with `js/config.js`; `deploy/` (nginx drafts, systemd unit, `deploy.sh`, steps); README. |
+| 3   | Claude | Testing: 64 pytest tests pass. Ran uvicorn locally: endpoints, ranked search, 404 shape and `/api/docs` work; `/data/procedures.json` returns 404; invalid data stops startup (exit code 3) and lists every problem. Drove the page in a simulated browser (jsdom) against the live API: load, debounced search, chips, no-results, Esc, procedure view, Back, missing id, direct link. |
+
+**Deviations from the plan**
+- Added `tests/test_repository.py` and `pytest.ini`, which weren't listed in the plan.
+- `backend/dependencies.py` holds the `get_repository` dependency. The file loader lives in `repository.py`, so only the repository reads the data file.
+- The repository sorts ids by number, so `rb-9` comes before `rb-10`.
+- `deploy.sh` validates the data **before** restarting the service. Invalid data leaves the running API on the last good data.
+- The deploy steps were reordered so the pull happens before the venv install and service start. The original order would have started a service whose code wasn't on the server yet.
+
+**What didn't / notes**
+- The nginx configs couldn't be checked with `nginx -t`, and the systemd unit couldn't be checked, because neither tool is on the development Mac. Both get checked on the VM (`deploy/README.md`).
+- The pinned versions were tested locally on Python 3.14. They were only checked to *install* on Python 3.12 for Linux, which is what the VM runs.
+- pytest prints one deprecation warning: Starlette's TestClient now prefers `httpx2` over `httpx`. httpx was kept, because adding a dependency needs the owner's approval.
+- Not tested in a real browser. The jsdom run covers the behavior, but not the visual look.
+
 **Next**
 
-- Owner reviews `build-api-plan.md` and answers or accepts the defaults for the remaining open decisions D2-D8.
-- On approval, Claude implements the plan commit by commit (plan section 9) and adds an entry here for each session.
+- Owner reviews the branch and does a visual check in a real browser.
+- Owner compares `deploy/nginx/*.conf` and the unit with production, then runs `deploy/README.md` (resolving risks R1 and R2).
+- Merge `feat/fastapi-backend` to `main` once the deploy files are reconciled.

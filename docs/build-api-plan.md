@@ -1,6 +1,6 @@
 # API Build Plan: FastAPI backend + API-first frontend
 
-Status: **Draft, awaiting approval.** No code has been written yet. Section 10 lists resolved and open decisions; each open one has a proposed default that applies unless changed. Section 11 lists known risks.
+Status: **Implemented** on branch `feat/fastapi-backend` (2026-12-05). Deployment has not been run yet; see `deploy/README.md` and risks R1 and R2. Section 10 lists resolved and open decisions; each open one has a proposed default that applies unless changed. Section 11 lists known risks.
 
 Activity and attribution for this work are logged in [build-api-log.md](build-api-log.md).
 

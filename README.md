@@ -2,39 +2,108 @@
 
 CMPA-4304 capstone project. A searchable web based runbook that guides network operations staff in mitigating common network issues, or escalating them correctly.
 
-Plain HTML, CSS and JavaScript. No framework, no build step, no dependencies.
+- **Frontend:** plain HTML, CSS and JavaScript in `public/`. No framework or build step. It gets all of its data from the API.
+- **Backend:** a read-only FastAPI app in `backend/`, served at `/api/v1`. It is the only code that reads `data/procedures.json`.
+- **Production:** nginx serves `public/` and proxies `/api/` to the API, which runs under uvicorn on the same server. See [deploy/README.md](deploy/README.md).
 
 ## Project structure
 
 ```
-index.html            Page shell: header, Browse view, empty Procedure view
-css/styles.css        All styles (color variables at the top, responsive below 760px)
-js/app.js             Loads the data, search, filters, procedure view
-data/procedures.json  The procedures (the only file you edit to add content)
-docs/build-log.md     Session notes
+public/                 The website (the only folder nginx serves)
+  index.html            Page shell: header, Browse view, empty Procedure view
+  css/styles.css        All styles (color variables at the top, responsive below 760px)
+  js/config.js          API_BASE_URL: the one place the API location is set
+  js/app.js             Calls the API; renders list, search, filters, procedure view
+backend/                FastAPI app
+  main.py               App setup: routes under /api/v1, errors, CORS, docs at /api/docs
+  models.py             Pydantic models (Procedure matches the JSON fields exactly)
+  repository.py         Data access interface + JSON-file implementation
+  search.py             Search and ranking (self-contained, replaceable)
+  errors.py             The single JSON error shape
+  config.py             Settings from environment variables
+  validate.py           `python -m backend.validate`: check the data file
+  routers/              One module per endpoint group
+  requirements*.txt     Pinned dependencies (runtime, and dev/test)
+data/procedures.json    The procedures (the only file you edit to add content)
+tests/                  pytest suite
+deploy/                 nginx config, systemd unit, deploy script and steps
+docs/                   Build logs and the API build plan
 ```
 
 ## Running locally
 
-The page loads its data with `fetch()`, which browsers block for files opened directly from disk. Serve the folder over HTTP instead:
+Needs Python 3.12 or newer. From the repo root:
 
 ```bash
-python3 -m http.server 8000
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements-dev.txt
+
+RUNBOOK_SERVE_STATIC=1 uvicorn backend.main:app --reload
 ```
 
-Then open http://localhost:8000.
+- Site: http://localhost:8000
+- API docs: http://localhost:8000/api/docs
+
+`RUNBOOK_SERVE_STATIC=1` makes uvicorn serve `public/` as well, so one command runs the whole site. In production nginx serves `public/` instead. Opening `index.html` directly from disk won't work, because the page needs the API.
+
+Run the tests:
+
+```bash
+pytest
+```
+
+## API
+
+All endpoints are `GET`, return JSON, and live under `/api/v1`. Interactive docs with descriptions and examples are at `/api/docs`, and the OpenAPI spec is at `/api/openapi.json`.
+
+| Endpoint | Returns |
+|---|---|
+| `/procedures` | Search and list. Optional `q` (search words), `category`, `severity`, `limit` (1–100, default 20) and `offset`. Response: `{"items": [...], "total", "limit", "offset"}`. Items are summaries: `id`, `title`, `category`, `severity` and `symptom`. |
+| `/procedures/{id}` | One full procedure (all 10 fields), or 404 `procedure_not_found` |
+| `/categories` | `[{"name", "count"}]`, sorted by name |
+| `/health` | `{"status": "ok", "procedures": <count>, "version"}` |
+
+Examples:
+
+```bash
+curl "http://localhost:8000/api/v1/procedures?q=bgp+provider&limit=5"
+curl "http://localhost:8000/api/v1/procedures?category=BGP%20%26%20Routing&severity=High"
+curl  http://localhost:8000/api/v1/procedures/rb-03
+```
+
+Every error has the same shape:
+
+```json
+{ "error": { "code": "procedure_not_found", "message": "No procedure with id 'rb-99'.", "details": null } }
+```
+
+The codes are `procedure_not_found`, `not_found`, `method_not_allowed`, `validation_error` (with the bad parameters in `details`), `http_error` and `internal_error`.
+
+### Configuration
+
+| Environment variable | Default | Purpose |
+|---|---|---|
+| `RUNBOOK_DATA_PATH` | `data/procedures.json` | Procedures file |
+| `RUNBOOK_CORS_ORIGINS` | empty (CORS off) | Comma-separated exact origins allowed to call the API from another site. Not needed in production, where the page and the API share an origin. |
+| `RUNBOOK_SERVE_STATIC` | `0` | `1` = also serve `public/` (local dev only) |
 
 ## How the data is processed
 
-All of this happens in `js/app.js`, in the browser:
+1. **Validated at startup.** The API loads `data/procedures.json` once, when it starts. Every record is checked against the `Procedure` model: exactly the 10 fields, correct types, an `id` in `rb-NN` format, no blank text fields, and no duplicate ids. If anything is wrong, the API **refuses to start** and lists every bad record and field. It never serves partial data.
+2. **Edits need a restart.** The file is not re-read while the API runs. Locally, `--reload` restarts it when you save Python files. Restart it by hand after editing the data. On the server, `deploy/deploy.sh` restarts the API on **every** deploy.
+3. **Search** (`backend/search.py`). The query is split into words. A procedure matches only if **every** word appears (case-insensitive) somewhere in its `title`, `keywords`, `symptom` or `category`, so adding words narrows the results: `bgp firmware` is stricter than `bgp`. Results are ranked: a word in the title counts most (3), then in keywords (2), then in the symptom or category (1). Ties stay in id order. `checks`, `resolution` and `escalate_if` are **not** searched, so put the words people will search for in `keywords`.
+4. **Category chips.** The chips come from `/categories`, sorted alphabetically, with "All" first. A new category appears as a chip automatically. Chip and search filters combine, and the server applies both.
+5. **In the browser.** Typing waits 200 ms after the last keystroke, then asks the API. A newer request cancels an older one, so results never arrive out of order.
+6. **Procedure view.** Each card links to `#<id>` (for example `#rb-03`). The page fetches `/procedures/<id>`, so links can be bookmarked and shared. An `id` that doesn't exist shows "Procedure not found".
+7. **Missing values.** The API returns `"TBD"` and other values unchanged. The page shows `severity`, `escalate_if` and `escalate_to` that are blank, empty or `"TBD"` as a visible "Not defined yet" badge (or "Severity: not set") instead of hiding them.
+8. **Display only.** All text is inserted as plain text, never as HTML, so tags typed into the JSON appear literally rather than being rendered.
 
-1. **Loaded once.** On page load the app fetches `data/procedures.json` a single time and keeps the array in memory. Searching and filtering never re-fetch.
-2. **Search text built up front.** For each procedure, `buildSearchText()` joins `title`, `symptom`, `category` and every `keywords` entry into one lowercase string. This happens once at load, not on every keypress.
-3. **Search.** As you type, the query is split on spaces and a procedure matches only if **every** word appears somewhere in its search text (case-insensitive). Adding words narrows the results: `bgp firmware` is stricter than `bgp`. `checks`, `resolution` and `escalate_if` are **not** searched, so put the words people will search for in `keywords`.
-4. **Category chips.** The filter chips are built from the distinct `category` values in the file, sorted alphabetically, with "All" first. A new category appears as a chip automatically. Chip and search filters combine.
-5. **Procedure view.** Each card links to `#<id>` (for example `#rb-03`). The app reads the URL hash and shows that procedure, so links can be bookmarked and shared. An `id` that doesn't exist shows "Procedure not found".
-6. **Missing values.** `severity`, `escalate_if` and `escalate_to` that are blank, empty, or `"TBD"` show a visible "Not defined yet" badge (or "Severity: not set") instead of being hidden.
-7. **Display only.** All text is inserted as plain text, never as HTML, so tags typed into the JSON appear literally rather than being rendered.
+## Deployment
+
+Production is an Oracle Linux 9 VM. nginx serves `public/` and proxies `/api/` to uvicorn on `127.0.0.1:8000`, which runs under systemd. First-time setup, the switch-over, verification and rollback are in [deploy/README.md](deploy/README.md).
+
+Routine deploy: push to GitHub, then run `deploy/deploy.sh` on the server. **Every deploy restarts the API service.** The script pulls, validates the data, restarts `runbook-api` and checks `/api/v1/health`. If the data is invalid, it stops before restarting, so the running API keeps serving the last good data.
 
 ## Data format
 
@@ -53,7 +122,7 @@ All of this happens in `js/app.js`, in the browser:
 | `escalate_if` | string[] | "Escalate if…" sidebar | Conditions that mean stop and escalate. Last item starts with `Include:` and lists what to hand over. |
 | `escalate_to` | string | "Escalate to:" in the sidebar | Who to contact, e.g. `On-call network engineer`. |
 
-Field names and types must stay exactly as above. Project 02 moves this data into a database, and the import relies on these names.
+Field names and types must stay exactly as above. The API's `Procedure` model (`backend/models.py`) matches them exactly and rejects anything else. A later move to a database relies on these names too.
 
 Current categories: `Addressing & Switching`, `BGP & Routing`, `Change & Config Management`, `Multicast, Timing & Hardware`, `Platform Services`, `Redundancy & Maintenance`.
 
@@ -94,8 +163,8 @@ Current categories: `Addressing & Switching`, `BGP & Routing`, `Change & Config 
 2. **Copy the template** below into `data/procedures.json`. Add it inside the outer `[ ]`, separated from the previous entry by a comma. JSON does not allow a comma after the last entry.
 3. **Fill in every field.** If you don't know the escalation details yet, use `"TBD"` (or `["TBD"]` for `escalate_if`). The page will flag it as "Not defined yet" rather than guessing.
 4. **Keep content generic.** Content must be fictional or based on public information. Don't include employer names, site names, internal tool names, IP addresses or credentials.
-5. **Validate the file** (see below), then check it in the browser: search for one of your keywords, open the procedure, and confirm the "Escalate if" sidebar looks right.
-6. **Commit and push.** The live site updates after the server pulls the latest commit.
+5. **Validate the file** (see below), then check it locally: run the app, search for one of your keywords, open the procedure, and confirm the "Escalate if" sidebar looks right.
+6. **Commit, push and deploy.** Run `deploy/deploy.sh` on the server. It **restarts the API**, which is how the new data goes live (the API reads the file once at startup).
 
 ### Template
 
@@ -120,22 +189,10 @@ Current categories: `Addressing & Switching`, `BGP & Routing`, `Change & Config 
 
 ### Validating the file
 
-A single syntax error (a missing comma or quote) stops the whole page from loading, so check before committing. From the repo root:
+A single error (a missing comma, a wrong type, a duplicate id) stops the API from starting, so check before committing. From the repo root, with the virtual environment active:
 
 ```bash
-python3 -c "
-import json, collections
-d = json.load(open('data/procedures.json'))
-fields = {'id','title','category','severity','symptom','keywords','checks','resolution','escalate_if','escalate_to'}
-lists = {'keywords','checks','resolution','escalate_if'}
-for p in d:
-    assert set(p) == fields, (p.get('id'), set(p) ^ fields)
-    for f in fields:
-        assert isinstance(p[f], list if f in lists else str), (p['id'], f)
-dupes = [i for i, n in collections.Counter(p['id'] for p in d).items() if n > 1]
-assert not dupes, ('duplicate ids', dupes)
-print('OK:', len(d), 'procedures')
-"
+python -m backend.validate
 ```
 
-It prints `OK: <count> procedures`, or stops with the id and field that's wrong.
+It prints `OK: <count> procedures`, or lists every record and field that's wrong. `pytest` runs the same check as part of the test suite.

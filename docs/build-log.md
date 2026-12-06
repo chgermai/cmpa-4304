@@ -46,3 +46,17 @@
 **Next**
 - Submit https://chgermai.duckdns.org as the P01 URL.
 - Consider redeploying automatically on push (for example a GitHub Action that runs `git pull` over SSH) for P02.
+
+## 2026-12-05 — FastAPI backend, API-first frontend
+
+**Done**
+- Added a read-only FastAPI backend (`backend/`) at `/api/v1`: search and list, a single procedure, categories with counts, and health. It validates the data at startup with Pydantic, uses one JSON error shape, and has documented OpenAPI at `/api/docs`.
+- The frontend (`public/`) now gets everything from the API; nothing reads `data/procedures.json` directly.
+- Moved the website into `public/` so nginx can't serve `.git`, `data/` or the backend source.
+- Added `deploy/`: nginx config drafts, a systemd unit, a deploy script (restarts the API on every deploy) and step-by-step instructions.
+- 64 pytest tests.
+- Detailed plan, decisions, risks and attribution are in `docs/build-api-plan.md` and `docs/build-api-log.md`.
+
+**Next**
+- Reconcile the deploy files with production, deploy, and confirm Certbot renewal still works (risk R1).
+
