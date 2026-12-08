@@ -1,0 +1,218 @@
+[
+  {
+    "id": "rb-28",
+    "title": "Traffic Detours Through an Unexpected Network (Upstream Route Leak)",
+    "category": "BGP & Routing",
+    "severity": "High",
+    "symptom": "Users or services reach some destinations slowly or not at all. Traceroutes pass through a network we do not normally use, nothing changed on our routers, and many unrelated destinations are affected at once.",
+    "keywords": [
+      "route leak",
+      "bgp",
+      "hijack",
+      "more specific route",
+      "detour",
+      "upstream",
+      "traceroute",
+      "rpki"
+    ],
+    "checks": [
+      "Confirm nothing changed on our own routers or in what we advertise.",
+      "Run a traceroute to an affected destination and compare it with the known good path.",
+      "Check the BGP table for the destination. Look for a more specific prefix or an unfamiliar network in the path.",
+      "Check whether the affected destinations belong to different companies but share the same upstream provider.",
+      "Check provider status pages and public outage trackers for a reported leak."
+    ],
+    "resolution": [
+      "Do not change our own routing to chase the problem until our configuration is confirmed unchanged.",
+      "Open a priority ticket with each upstream provider. Give them the affected prefixes and the unexpected path, and ask them to filter the leaking neighbor.",
+      "If a second provider path avoids the bad route, the on-call engineer decides whether to move traffic to it.",
+      "Re-run the traceroute and confirm traffic is back on the normal path.",
+      "Follow-up: ask each provider whether they filter customer routes by prefix limit and route-origin validation, and record the answer on the circuit record."
+    ],
+    "escalate_if": [
+      "Customer-facing services are unreachable for more than 15 minutes.",
+      "The provider does not acknowledge the ticket.",
+      "More than one site is affected.",
+      "Include: affected prefixes, the unexpected path, traceroutes, provider ticket numbers."
+    ],
+    "escalate_to": "On-call network engineer"
+  },
+  {
+    "id": "rb-29",
+    "title": "Routes Missing or Router Unstable When the Hardware Routing Table Fills",
+    "category": "BGP & Routing",
+    "severity": "High",
+    "symptom": "Some destinations become unreachable or slow while the BGP sessions stay up. Logs show memory or routing table exceptions, or the router reboots or ignores newly learned routes. It often follows a sudden jump in the number of routes a provider sends.",
+    "keywords": [
+      "routing table",
+      "tcam",
+      "table full",
+      "route limit",
+      "hardware memory",
+      "bgp",
+      "reload"
+    ],
+    "checks": [
+      "Check the logs for routing table or hardware memory exceptions.",
+      "Compare the number of routes received with the hardware limit in the vendor documentation for this model.",
+      "Check whether a provider recently started advertising many more specific routes.",
+      "Check whether other routers of the same model show the same symptom.",
+      "Check whether the router still forwards traffic for routes it already had."
+    ],
+    "resolution": [
+      "If a second router of a different model is carrying traffic, leave traffic there.",
+      "Ask the provider whether they can summarize or reduce the routes they send.",
+      "The on-call engineer may filter low-value routes through the change process, or reassign hardware table space as the vendor describes (this can require a reload, so plan a window).",
+      "Confirm the routes are programmed and the affected destinations are reachable.",
+      "Follow-up: record each router's table limit on its asset record and alert at 80 percent of the limit."
+    ],
+    "escalate_if": [
+      "The router keeps rebooting.",
+      "The fix requires a reload and there is no redundant router.",
+      "More than one router is affected.",
+      "Include: router model, software version, route count, log messages."
+    ],
+    "escalate_to": "On-call network engineer"
+  },
+  {
+    "id": "rb-30",
+    "title": "Many Sites Fail Soon After a Change Is Pushed Everywhere at Once",
+    "category": "Change & Config Management",
+    "severity": "Critical",
+    "symptom": "Errors or timeouts appear across many sites or regions within minutes of a change that was deployed everywhere at the same time. Device CPU is at or near 100 percent and service errors rise together.",
+    "keywords": [
+      "global change",
+      "rule push",
+      "cpu exhaustion",
+      "high cpu",
+      "rollback",
+      "kill switch",
+      "errors everywhere"
+    ],
+    "checks": [
+      "Find every change deployed in the last 30 minutes, especially rules or policy updates that go to all sites at once.",
+      "Compare the time of the first alert with the time of the change.",
+      "Check CPU on a sample of devices in different sites.",
+      "Compare traffic volume with normal. If traffic is normal but CPU is high, suspect the change before an attack."
+    ],
+    "resolution": [
+      "Roll back the change, or use the platform's emergency disable for that feature. The on-call engineer approves.",
+      "Confirm CPU and error rates return to normal at several sites.",
+      "Do not re-enable the change until it has been tested.",
+      "Follow-up: roll future changes out to a small set of sites first, even urgent ones, and keep the emergency disable tested."
+    ],
+    "escalate_if": [
+      "No rollback or emergency disable is available.",
+      "CPU does not fall within 10 minutes of the rollback.",
+      "More than one region is affected.",
+      "Include: change ticket, deployment time, CPU graphs, error counts."
+    ],
+    "escalate_to": "On-call network engineer"
+  },
+  {
+    "id": "rb-31",
+    "title": "Secure Connections or Management Access Failing Across Devices (Expired Certificate)",
+    "category": "Platform Services",
+    "severity": "High",
+    "symptom": "Tools or browsers warn that a certificate is expired or not trusted. Device management, monitoring or API connections suddenly fail, starting at a specific time and affecting everything that uses the same certificate.",
+    "keywords": [
+      "certificate",
+      "expired",
+      "tls",
+      "ssl",
+      "not trusted",
+      "renewal",
+      "management access"
+    ],
+    "checks": [
+      "Check the certificate expiry date on the failing endpoint.",
+      "Find which devices and tools use the same certificate, including load balancers and internal services.",
+      "Check the system clock on the affected devices to rule out time drift.",
+      "Check whether an automatic renewal job exists and what its last result was."
+    ],
+    "resolution": [
+      "Have the certificate owner or on-call engineer install the renewed certificate on every endpoint that uses it.",
+      "Reload or restart the service if it does not pick up the new certificate.",
+      "Confirm a client and the monitoring system can connect.",
+      "Follow-up: add every certificate to an inventory with its expiry date, and alert 30 days before expiry."
+    ],
+    "escalate_if": [
+      "A renewed certificate cannot be issued within 30 minutes.",
+      "Management access to devices is locked out by the expired certificate.",
+      "Include: certificate name, expiry time, list of affected devices and tools."
+    ],
+    "escalate_to": "On-call network engineer"
+  },
+  {
+    "id": "rb-32",
+    "title": "Whole Segment Slow or Down After a Switching Loop (Broadcast Storm)",
+    "category": "Addressing & Switching",
+    "severity": "Critical",
+    "symptom": "A whole network segment or site becomes extremely slow or unreachable. Switch port lights flash constantly and switch CPU is high. It often starts right after a cable or small switch was plugged in.",
+    "keywords": [
+      "loop",
+      "broadcast storm",
+      "spanning tree",
+      "switch cpu",
+      "slow network",
+      "cable",
+      "storm control"
+    ],
+    "checks": [
+      "Ask what was plugged in or changed just before the problem started.",
+      "Check interface counters for broadcast and multicast traffic climbing quickly on several ports.",
+      "Check spanning tree for recent topology changes or a changed root bridge.",
+      "Find the ports with the highest traffic and where they lead.",
+      "Check whether a small switch or device connects two wall ports."
+    ],
+    "resolution": [
+      "Unplug or shut down the cable or port added just before the problem began.",
+      "If the cause is unknown, shut the ports with the highest broadcast counts one at a time. The on-call engineer approves.",
+      "Confirm counters fall, switch CPU recovers and the segment responds.",
+      "Follow-up: enable loop protection and storm control on edge ports."
+    ],
+    "escalate_if": [
+      "The storm continues after the suspect ports are shut.",
+      "You cannot reach the switches to shut the ports.",
+      "Core switches are affected.",
+      "Include: what changed, ports shut and times, counter values, spanning tree state."
+    ],
+    "escalate_to": "On-call network engineer"
+  },
+  {
+    "id": "rb-33",
+    "title": "Large Transfers Stall While Small Requests Work (MTU Mismatch After a Path Change)",
+    "category": "Addressing & Switching",
+    "severity": "Medium",
+    "symptom": "Pings and small web pages work, but file uploads, large downloads, VPN sessions or secure sessions hang or stall. It started after a new tunnel, VPN, provider circuit or path change.",
+    "keywords": [
+      "mtu",
+      "fragmentation",
+      "tunnel",
+      "vpn",
+      "large packets",
+      "stalls",
+      "path change",
+      "mss"
+    ],
+    "checks": [
+      "Identify what changed and when.",
+      "Ping with increasing packet sizes with fragmentation not allowed to find the largest size that passes.",
+      "Compare MTU settings on both ends of the tunnel and on the provider-facing interfaces.",
+      "Check whether a firewall is blocking the messages that tell senders a packet is too large.",
+      "Check whether only one path or site is affected."
+    ],
+    "resolution": [
+      "Have the on-call engineer set a matching MTU, or lower the TCP maximum segment size on the tunnel interface.",
+      "Allow the required control messages through the firewall.",
+      "Retest with a large transfer.",
+      "Follow-up: record the MTU for each circuit and tunnel, and test with large packets after every new link."
+    ],
+    "escalate_if": [
+      "The provider cannot support the required size and the workaround fails.",
+      "The problem persists after the settings match.",
+      "Include: tested packet sizes, interfaces, firewall findings."
+    ],
+    "escalate_to": "On-call network engineer"
+  }
+]
