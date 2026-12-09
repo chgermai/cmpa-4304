@@ -19,15 +19,15 @@ from backend.search import score, tokenize
 DATA_FILE = Path(__file__).resolve().parent.parent / "data" / "procedures.json"
 
 
-def json_repository():
-    return JsonProcedureRepository(DATA_FILE)
+def json_repository(synonyms=None):
+    return JsonProcedureRepository(DATA_FILE, synonyms)
 
 
-def oracle_repository():
+def oracle_repository(synonyms=None):
     from backend.config import load_database_settings
     from backend.db.oracle_repository import OracleProcedureRepository
 
-    return OracleProcedureRepository(load_database_settings())
+    return OracleProcedureRepository(load_database_settings(), synonyms=synonyms)
 
 
 @pytest.fixture(params=["json", pytest.param("oracle", marks=pytest.mark.oracle)])
@@ -120,5 +120,38 @@ def test_oracle_matches_json_records_and_categories():
         assert oracle_repo.categories() == json_repo.categories()
         for procedure in json_repo.list(limit=100).items:
             assert oracle_repo.get(procedure.id) == procedure
+    finally:
+        oracle_repo.close()
+
+
+# --- synonym search: same results from both data sources -----------------------
+
+SYNONYM_QUERIES = ["bouncing", "cert", "packet size", "reboot", "internet down", "bgp provider", "bgp"]
+
+
+@pytest.mark.parametrize("q", SYNONYM_QUERIES)
+def test_synonym_search_matches_shared_search(repository, q):
+    """With synonyms, each repository returns exactly what search() gives."""
+    from backend.search import search
+    from backend.synonyms import load_synonyms
+
+    synonyms = load_synonyms()
+    expanded = json_repository(synonyms) if repository.kind == "json" else oracle_repository(synonyms)
+    try:
+        everything = repository.list(limit=100).items
+        assert expanded.list(q=q, limit=100).items == search(everything, q, synonyms)
+    finally:
+        expanded.close()
+
+
+@pytest.mark.oracle
+@pytest.mark.parametrize("q", SYNONYM_QUERIES)
+def test_oracle_matches_json_with_synonyms(q):
+    from backend.synonyms import load_synonyms
+
+    synonyms = load_synonyms()
+    json_repo, oracle_repo = json_repository(synonyms), oracle_repository(synonyms)
+    try:
+        assert oracle_repo.list(q=q, limit=100) == json_repo.list(q=q, limit=100)
     finally:
         oracle_repo.close()

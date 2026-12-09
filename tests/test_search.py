@@ -1,11 +1,14 @@
 """Unit tests for backend.search and backend.synonyms (no HTTP)."""
 
 import json
+from pathlib import Path
 
 import pytest
 
+from backend.repository import JsonProcedureRepository
 from backend.search import score, search, tokenize
 from backend.synonyms import DEFAULT_SYNONYMS_PATH, SynonymDataError, load_synonyms, parse_synonyms
+from tests.conftest import make
 
 
 def ids(procedures):
@@ -54,6 +57,90 @@ def test_ties_keep_input_order(repo):
     rb1, rb10 = repo.get("rb-1"), repo.get("rb-10")
     assert score(rb1, ["routing"]) == score(rb10, ["routing"]) == 2
     assert ids(search(repo.list(limit=100).items, "routing")) == ["rb-1", "rb-10"]
+
+
+# --- synonym search ------------------------------------------------------------
+# Run against the real procedures and the shipped synonym file, so they also
+# catch a data or synonym edit that breaks an expected lookup.
+
+DATA_FILE = Path(__file__).resolve().parent.parent / "data" / "procedures.json"
+SYNONYMS = load_synonyms(DEFAULT_SYNONYMS_PATH)
+
+# Recorded from the search before synonyms were added (commit bc40e94).
+BGP_BEFORE_SYNONYMS = ["rb-27", "rb-01", "rb-28", "rb-29", "rb-05", "rb-12", "rb-16", "rb-18"]
+ROUTING_BEFORE_SYNONYMS = ["rb-12", "rb-18", "rb-29", "rb-16", "rb-08", "rb-01", "rb-05", "rb-27", "rb-28"]
+
+
+@pytest.fixture(scope="module")
+def real():
+    return JsonProcedureRepository(DATA_FILE).list(limit=100).items
+
+
+def find(procedures, q):
+    return ids(search(procedures, q, SYNONYMS))
+
+
+@pytest.mark.parametrize(
+    "q, expected",
+    [
+        ("bouncing", ["rb-29"]),  # flap group -> "unstable" in rb-29's title
+        ("cert", ["rb-31"]),
+        ("packet size", ["rb-33"]),  # whole-query phrase -> "large packets", "mtu", ...
+        ("reboot", ["rb-29", "rb-22"]),  # rb-22 only through "restart"
+    ],
+)
+def test_synonym_finds_procedure(real, q, expected):
+    assert find(real, q) == expected
+
+
+def test_synonyms_are_ignored_when_not_passed(real):
+    assert ids(search(real, "bouncing")) == []
+    assert ids(search(real, "packet size")) == []
+
+
+def test_tokenize_keeps_whole_query_phrase_as_one_token():
+    assert tokenize("Packet  Size", SYNONYMS) == ["packet size"]
+    assert tokenize("internet down", SYNONYMS) == ["internet down"]
+    assert tokenize("packet size", None) == ["packet", "size"]
+    assert tokenize("packet loss today", SYNONYMS) == ["packet", "loss", "today"]
+
+
+def test_only_whole_terms_are_expanded(real):
+    # "bounc" is part of "bouncing" but not a term, so it has no synonyms.
+    assert find(real, "bounc") == []
+
+
+def test_exact_match_outranks_synonym_only_match(real):
+    # rb-29 contains "reboot"; rb-22 only "restart" (a synonym), so rb-29 is first.
+    assert find(real, "reboot")[0] == "rb-29"
+    # rb-29 has both words as typed; rb-28 needs a synonym for "provider" but
+    # has the higher score. Exact-token count wins.
+    rb28, rb29 = (next(p for p in real if p.id == i) for i in ("rb-28", "rb-29"))
+    tokens = tokenize("bgp provider", SYNONYMS)
+    assert score(rb28, tokens, SYNONYMS) > score(rb29, tokens, SYNONYMS)
+    assert find(real, "bgp provider") == ["rb-01", "rb-29", "rb-28"]
+
+
+def test_exact_hit_beats_higher_scoring_synonym_hits():
+    exact = make("rb-1", "Plain", "Other", "Low", "The link keeps bouncing.", ["x"])
+    synonym = make("rb-2", "Flap", "Other", "Low", "It flaps.", ["flapping"])
+    # synonym-only: title 3 + keyword 2 + symptom 1 = 6; exact symptom only: 1 x 2 = 2.
+    assert score(synonym, ["bouncing"], SYNONYMS) == 6 > score(exact, ["bouncing"], SYNONYMS) == 2
+    assert ids(search([synonym, exact], "bouncing", SYNONYMS)) == ["rb-1", "rb-2"]
+
+
+def test_every_token_must_match_with_synonyms(real):
+    assert find(real, "reboot") == ["rb-29", "rb-22"]
+    assert find(real, "reboot router") == ["rb-29"]
+    assert find(real, "bouncing bgp") == ["rb-29"]
+    assert find(real, "bouncing multicast") == []
+
+
+def test_queries_outside_synonym_groups_are_unchanged(real):
+    # "bgp" is in a group, but its partner "border gateway protocol" appears in
+    # no procedure; "routing" is in no group at all.
+    assert find(real, "bgp") == ids(search(real, "bgp")) == BGP_BEFORE_SYNONYMS
+    assert find(real, "routing") == ids(search(real, "routing")) == ROUTING_BEFORE_SYNONYMS
 
 
 # --- synonym file: loading and fail-fast validation ---------------------------
