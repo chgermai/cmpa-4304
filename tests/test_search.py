@@ -48,10 +48,11 @@ def test_category_is_searched(repo):
 
 
 def test_ties_keep_input_order(repo):
-    # "routing" only hits the category of rb-1 and rb-10, so both score 1
+    # "routing" only hits the category of rb-1 and rb-10, so both score 2
+    # (symptom/category weight 1, doubled for an exact hit)
     # and keep the repository's id order.
     rb1, rb10 = repo.get("rb-1"), repo.get("rb-10")
-    assert score(rb1, ["routing"]) == score(rb10, ["routing"]) == 1
+    assert score(rb1, ["routing"]) == score(rb10, ["routing"]) == 2
     assert ids(search(repo.list(limit=100).items, "routing")) == ["rb-1", "rb-10"]
 
 
