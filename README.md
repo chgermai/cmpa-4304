@@ -20,6 +20,7 @@ backend/                FastAPI app
   repository.py         Data access interface + JSON-file implementation
   db/                   Oracle repository, schema.sql, schema/seed/check commands
   search.py             Search and ranking (self-contained, replaceable)
+  synonyms.py           Loads and validates synonyms.json (search synonym groups)
   errors.py             The single JSON error shape
   config.py             Settings from environment variables
   validate.py           `python -m backend.validate`: check the data file
@@ -92,6 +93,7 @@ The codes are `procedure_not_found`, `not_found`, `method_not_allowed`, `validat
 | `RUNBOOK_DB_USER`, `RUNBOOK_DB_PASSWORD`, `RUNBOOK_DB_DSN` | none | Oracle login and TLS `(description=...)` connect string. Required only for `oracle`. Never logged. |
 | `RUNBOOK_CORS_ORIGINS` | empty (CORS off) | Comma-separated exact origins allowed to call the API from another site. Not needed in production, where the page and the API share an origin. |
 | `RUNBOOK_SERVE_STATIC` | `0` | `1` = also serve `public/` (local dev only) |
+| `RUNBOOK_SYNONYMS_PATH` | `backend/synonyms.json` | Search synonym groups. A missing or invalid file stops startup. |
 
 ## Data sources
 
@@ -117,6 +119,8 @@ All three read the `RUNBOOK_DB_*` variables (see `.env.example`). On the server,
 1. **Validated at startup.** With the default JSON data source, the API loads `data/procedures.json` once, when it starts. Every record is checked against the `Procedure` model: exactly the 10 fields, correct types, an `id` in `rb-NN` format, no blank text fields, and no duplicate ids. If anything is wrong, the API **refuses to start** and lists every bad record and field. It never serves partial data.
 2. **Edits need a restart.** The file is not re-read while the API runs. Locally, `--reload` restarts it when you save Python files. Restart it by hand after editing the data. On the server, `deploy/deploy.sh` restarts the API on **every** deploy.
 3. **Search** (`backend/search.py`). The query is split into words. A procedure matches only if **every** word appears (case-insensitive) somewhere in its `title`, `keywords`, `symptom` or `category`, so adding words narrows the results: `bgp firmware` is stricter than `bgp`. Results are ranked: a word in the title counts most (3), then in keywords (2), then in the symptom or category (1). Ties stay in id order. `checks`, `resolution` and `escalate_if` are **not** searched, so put the words people will search for in `keywords`.
+
+   **Synonyms** (`backend/synonyms.json`). Each group lists terms that mean the same thing (`"restart", "reboot", "reload"`). When a search word is a whole term in a group, the other terms in that group also count, at half the weight of the word as typed. If the whole query is a multi-word term (`internet down`), it is searched as one phrase. Procedures that contain more of the typed words as typed always rank first, so an exact match never ranks below a synonym-only one. Every word must still match. Terms must be lowercase, each group needs at least 2 terms, and a term may appear in only one group; otherwise the API refuses to start. Restart the API after editing the file (a routine deploy does this).
 4. **Category chips.** The chips come from `/categories`, sorted alphabetically, with "All" first. A new category appears as a chip automatically. Chip and search filters combine, and the server applies both.
 5. **In the browser.** Typing waits 200 ms after the last keystroke, then asks the API. A newer request cancels an older one, so results never arrive out of order.
 6. **Procedure view.** Each card links to `#<id>` (for example `#rb-03`). The page fetches `/procedures/<id>`, so links can be bookmarked and shared. An `id` that doesn't exist shows "Procedure not found".
