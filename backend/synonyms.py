@@ -24,9 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from backend.config import REPO_ROOT
-
-DEFAULT_SYNONYMS_PATH = REPO_ROOT / "backend" / "synonyms.json"
+from backend.config import DEFAULT_SYNONYMS_PATH  # noqa: F401  (re-exported)
 
 
 class SynonymDataError(Exception):

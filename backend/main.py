@@ -19,6 +19,7 @@ from backend.errors import install_error_handlers
 from backend.models import ProcedureDataError
 from backend.repository import JsonProcedureRepository, ProcedureRepository
 from backend.routers import categories, health, procedures
+from backend.synonyms import SynonymDataError, load_synonyms
 
 log = logging.getLogger("backend")
 
@@ -58,18 +59,25 @@ def create_app(settings: Settings | None = None, repository: ProcedureRepository
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # Validated on every start, so a bad synonym file is caught at deploy time.
+        try:
+            synonyms = load_synonyms(settings.synonyms_path)
+        except SynonymDataError as exc:
+            log.critical("Refusing to start: %s", exc)
+            raise
+        log.info("Loaded %d synonym terms from %s", len(synonyms), settings.synonyms_path)
         if repository is not None:
             app.state.repository = repository
         elif settings.repository == "oracle":
             # Imported only when selected, so json mode never loads the driver.
             from backend.db.oracle_repository import OracleProcedureRepository
 
-            app.state.repository = OracleProcedureRepository(settings.database)
+            app.state.repository = OracleProcedureRepository(settings.database, synonyms=synonyms)
             status = app.state.repository.health()
             log.info("Using oracle repository: database %s", status.database)
         else:
             try:
-                app.state.repository = JsonProcedureRepository(settings.data_path)
+                app.state.repository = JsonProcedureRepository(settings.data_path, synonyms)
             except ProcedureDataError as exc:
                 log.critical("Refusing to start: %s", exc)
                 raise

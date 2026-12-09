@@ -24,6 +24,7 @@ from typing import Protocol
 
 from backend.models import CategoryCount, Procedure, ProcedureDataError, parse_procedures
 from backend.search import search
+from backend.synonyms import Synonyms
 
 
 def procedure_sort_key(procedure: Procedure) -> tuple[int, str]:
@@ -102,11 +103,13 @@ def matches_filters(procedure: Procedure, category: str | None, severity: str | 
     )
 
 
-def page_results(filtered: list[Procedure], q: str | None, limit: int, offset: int) -> ProcedureResults:
+def page_results(
+    filtered: list[Procedure], q: str | None, limit: int, offset: int, synonyms: Synonyms | None = None
+) -> ProcedureResults:
     """Rank already-filtered procedures with the search module, then page them.
     Shared by every repository so ordering is identical across data sources."""
     ordered = sorted(filtered, key=procedure_sort_key)
-    matches = search(ordered, q)
+    matches = search(ordered, q, synonyms)
     return ProcedureResults(items=matches[offset : offset + limit], total=len(matches))
 
 
@@ -120,7 +123,8 @@ class InMemoryProcedureRepository:
 
     kind = "json"
 
-    def __init__(self, procedures: list[Procedure]):
+    def __init__(self, procedures: list[Procedure], synonyms: Synonyms | None = None):
+        self._synonyms = synonyms
         self._procedures = sorted(procedures, key=procedure_sort_key)
         self._by_id = {p.id: p for p in self._procedures}
 
@@ -133,7 +137,7 @@ class InMemoryProcedureRepository:
         offset: int = 0,
     ) -> ProcedureResults:
         filtered = [p for p in self._procedures if matches_filters(p, category, severity)]
-        return page_results(filtered, q, limit, offset)
+        return page_results(filtered, q, limit, offset, self._synonyms)
 
     def get(self, procedure_id: str) -> Procedure | None:
         return self._by_id.get(procedure_id)
@@ -168,6 +172,6 @@ class JsonProcedureRepository(InMemoryProcedureRepository):
     The file is not re-read while running: restart the service to pick up edits.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, synonyms: Synonyms | None = None):
         self.path = path
-        super().__init__(load_procedures_file(path))
+        super().__init__(load_procedures_file(path), synonyms)

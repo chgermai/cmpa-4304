@@ -36,6 +36,7 @@ from backend.repository import (
     matches_filters,
     page_results,
 )
+from backend.synonyms import Synonyms
 
 log = logging.getLogger("backend")
 
@@ -98,7 +99,13 @@ def create_pool(settings: DatabaseSettings) -> Any:
 class OracleProcedureRepository:
     kind = "oracle"
 
-    def __init__(self, settings: DatabaseSettings, pool_factory: Callable[[], Any] | None = None):
+    def __init__(
+        self,
+        settings: DatabaseSettings,
+        pool_factory: Callable[[], Any] | None = None,
+        synonyms: Synonyms | None = None,
+    ):
+        self._synonyms = synonyms
         # pool_factory lets tests supply a fake pool; production uses create_pool.
         self._pool_factory = pool_factory or (lambda: create_pool(settings))
         self._pool: Any = None
@@ -149,7 +156,7 @@ class OracleProcedureRepository:
         # Re-apply the shared filter so matching rules are exactly the JSON
         # repository's (Python casefold), then rank and page with shared code.
         filtered = [p for p in procedures if matches_filters(p, category, severity)]
-        return page_results(filtered, q, limit, offset)
+        return page_results(filtered, q, limit, offset, self._synonyms)
 
     def get(self, procedure_id: str) -> Procedure | None:
         with self._cursor() as cursor:
