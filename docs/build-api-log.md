@@ -141,7 +141,10 @@ Branch `feat/synonym-search`. Not pushed or merged, at the owner's instruction. 
 | 3   | Claude | Stopped when `test_ties_keep_input_order` failed: it asserts the raw score of `routing` is 1, which becomes 2 once weights are doubled. Its ranking assertion still passed. |
 | 4   | Owner  | Approved changing that expected score from 1 to 2. |
 | 5   | Claude | Changed only that score (in `0731b38`). Added synonym search tests and JSON/Oracle parity tests for synonym queries (`fccb921`), and README notes (`24a0d0e`). Full suite: 153 passed, 31 `oracle` tests skipped. |
-| 6   | Claude | Tried the `oracle` tests: the database didn't respond from the Mac's current IP, so the run was stopped. The owner is updating the ACL. Oracle results are still to be confirmed. |
+| 6   | Claude | Tried the `oracle` tests: the database didn't respond from the Mac's current IP, so the run was stopped. The owner updated the ACL. |
+| 7   | Claude | Reran: 18 passed, 13 failed. Every failure was a JSON-vs-Oracle parity test, including the 7 that predate this work: the database still held the 19 procedures seeded on 2026-12-06, while `data/procedures.json` now has 25 (commit `bc40e94`). The tests comparing Oracle with the shared search on its own data passed. |
+| 8   | Owner  | Approved seeding the database. |
+| 9   | Claude | `seed --yes`: 6 inserted, 0 updated, 19 unchanged; `check`: 25 rows. `pytest -m oracle`: 31 passed. Full suite with the database: 184 passed. |
 
 **Additions beyond the request:** optional `RUNBOOK_SYNONYMS_PATH` setting (defaults to `backend/synonyms.json`); the validator also rejects terms with leading, trailing or repeated spaces and a term repeated within one group.
 
@@ -149,4 +152,4 @@ Branch `feat/synonym-search`. Not pushed or merged, at the owner's instruction. 
 
 **Next**
 
-- Run `pytest -m oracle` once the ACL allows this IP.
+- Owner review of `feat/synonym-search`; push and merge when approved.
