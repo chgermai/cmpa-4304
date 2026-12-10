@@ -129,3 +129,24 @@ Branch `feat/oracle-repository`. Not pushed or merged, at the owner's instructio
 **Next**
 
 - On the VM: deploy, install the env file and updated unit, then run check (deploy README section 6). The database is already seeded. The owner decides when to switch to `RUNBOOK_REPOSITORY=oracle`.
+
+## 2026-12-08: Synonym search
+
+Branch `feat/synonym-search`. Not pushed or merged, at the owner's instruction. The Oracle schema, seed data and credentials were not changed.
+
+| #   | Who    | Activity |
+| --- | ------ | -------- |
+| 1   | Owner  | Added `backend/synonyms.json` (groups of terms that mean the same thing) and asked for synonym search: validate the file at startup and fail fast; expand each query token through its group, and treat a whole-query multi-word term as one token; synonym-only hits at half the weight of exact hits (weights doubled so both stay integers); an all-exact match must never rank below a synonym-only one; keep AND matching; queries in no group must not change; identical results from JSON and Oracle. |
+| 2   | Claude | Recorded the `bgp` (and `routing`) results before changing any code. Added `backend/synonyms.py` and its validation tests (`6724a40`), the search change (`0731b38`), and startup wiring that passes the same synonyms to both repositories (`a73425c`). Ranking sorts first by how many tokens were found as typed, then by score. |
+| 3   | Claude | Stopped when `test_ties_keep_input_order` failed: it asserts the raw score of `routing` is 1, which becomes 2 once weights are doubled. Its ranking assertion still passed. |
+| 4   | Owner  | Approved changing that expected score from 1 to 2. |
+| 5   | Claude | Changed only that score (in `0731b38`). Added synonym search tests and JSON/Oracle parity tests for synonym queries (`fccb921`), and README notes (`24a0d0e`). Full suite: 153 passed, 31 `oracle` tests skipped. |
+| 6   | Claude | Tried the `oracle` tests: the database didn't respond from the Mac's current IP, so the run was stopped. The owner is updating the ACL. Oracle results are still to be confirmed. |
+
+**Additions beyond the request:** optional `RUNBOOK_SYNONYMS_PATH` setting (defaults to `backend/synonyms.json`); the validator also rejects terms with leading, trailing or repeated spaces and a term repeated within one group.
+
+**Noted, not changed:** synonyms match as substrings, so short terms can hit inside longer words: `gre` matches "aggregation" (a `vpn` search returns rb-07), `fib` matches "fiber", `isp` matches "display".
+
+**Next**
+
+- Run `pytest -m oracle` once the ACL allows this IP.
