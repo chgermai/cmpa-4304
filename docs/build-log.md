@@ -140,3 +140,21 @@
 **Next**
 - On the server: deploy, install the env file and updated unit, then run `check`. The database is already seeded, so `seed --yes` will report 19 unchanged. The owner decides when to flip `RUNBOOK_REPOSITORY`.
 
+## 2026-12-08 — Synonym search (branch `feat/synonym-search`, merged)
+
+**What was built**
+- `backend/synonyms.json` (owner's file): groups of terms that mean the same thing. `backend/synonyms.py` validates it at startup; a missing or invalid file stops the API.
+- Search expands each word through its group. A synonym-only hit counts half as much as the word as typed, and procedures with more words found as typed always rank first. Every word must still match. Queries in no group return the same results as before.
+- Both repositories get the same synonyms, so JSON and Oracle return identical results.
+
+**Tests**
+- One existing test changed, with the owner's approval: `test_ties_keep_input_order` expects score 2 instead of 1 (weights doubled). Its ranking check is unchanged.
+- The Oracle parity tests first failed because the database held 19 procedures and the JSON file 25. After the owner approved, `seed --yes` inserted 6. `pytest -m oracle`: 31 passed; full suite with the database: 184 passed.
+
+**Merged**
+- Fast-forwarded `main` to `59d8b2f` and pushed. Tests on `main`: 153 passed, 31 `oracle` skipped (no credentials loaded).
+- Deleted `feat/synonym-search` locally and on GitHub after confirming it was fully merged.
+
+**Next**
+- On the server: routine `deploy.sh` run to pick up the synonyms.
+

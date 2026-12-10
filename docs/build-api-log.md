@@ -132,7 +132,7 @@ Branch `feat/oracle-repository`. Not pushed or merged, at the owner's instructio
 
 ## 2026-12-08: Synonym search
 
-Branch `feat/synonym-search`. Not pushed or merged, at the owner's instruction. The Oracle schema, seed data and credentials were not changed.
+Branch `feat/synonym-search`, merged into `main` and deleted at the owner's request. The Oracle schema and credentials were not changed; the database was reseeded with the owner's approval (row 9).
 
 | #   | Who    | Activity |
 | --- | ------ | -------- |
@@ -145,6 +145,11 @@ Branch `feat/synonym-search`. Not pushed or merged, at the owner's instruction. 
 | 7   | Claude | Reran: 18 passed, 13 failed. Every failure was a JSON-vs-Oracle parity test, including the 7 that predate this work: the database still held the 19 procedures seeded on 2026-12-06, while `data/procedures.json` now has 25 (commit `bc40e94`). The tests comparing Oracle with the shared search on its own data passed. |
 | 8   | Owner  | Approved seeding the database. |
 | 9   | Claude | `seed --yes`: 6 inserted, 0 updated, 19 unchanged; `check`: 25 rows. `pytest -m oracle`: 31 passed. Full suite with the database: 184 passed. |
+| 10  | Owner  | Asked Claude to push the branch. Claude confirmed no env or credentials file is tracked, then pushed `feat/synonym-search`. |
+| 11  | Owner  | Asked Claude to merge the branch into `main`. |
+| 12  | Claude | Fast-forwarded `main` to `59d8b2f` (no merge commit), ran the tests (153 passed, 31 `oracle` skipped, no credentials loaded), and pushed `main`. The push also published the owner's `bc40e94 fix: update procedures`, which hadn't been pushed before. |
+| 13  | Owner  | Asked Claude to delete the branch. |
+| 14  | Claude | Confirmed `feat/synonym-search` was fully merged, then deleted it locally and on GitHub. `main` is the only branch. |
 
 **Additions beyond the request:** optional `RUNBOOK_SYNONYMS_PATH` setting (defaults to `backend/synonyms.json`); the validator also rejects terms with leading, trailing or repeated spaces and a term repeated within one group.
 
@@ -152,4 +157,5 @@ Branch `feat/synonym-search`. Not pushed or merged, at the owner's instruction. 
 
 **Next**
 
-- Owner review of `feat/synonym-search`; push and merge when approved.
+- On the server: a routine `deploy.sh` run. It restarts the API, which loads and validates `backend/synonyms.json` at startup.
+- Optional: match short synonyms as whole words only (see "Noted, not changed").
